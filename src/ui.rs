@@ -42,7 +42,15 @@ pub fn run(at: Option<(f32, f32)>) -> Result<(), String> {
             builder.with_activation_policy(ActivationPolicy::Accessory);
         }));
     }
-    eframe::run_native("Claude Warden", options, Box::new(|_cc| Ok(Box::new(Popup::new()))))
+    eframe::run_native(
+        "Claude Warden",
+        options,
+        Box::new(|cc| {
+            // Labels are selectable by default, which shows a text cursor over every row.
+            cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
+            Ok(Box::new(Popup::new()))
+        }),
+    )
         .map_err(|e| e.to_string())
 }
 
