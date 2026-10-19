@@ -598,6 +598,7 @@ mod tests {
         let log = std::fs::read_to_string(&sb.claude_log).unwrap();
         let (args, cwd) = log.trim().split_once('|').unwrap();
         assert_eq!(args.trim(), format!("--resume {}", fixtures::DEPLOY));
-        assert_eq!(std::path::Path::new(cwd.trim()), sb.fixture.alpha);
+        // Resolved: on macOS the temp folder is a symlink (/var -> /private/var).
+        assert_eq!(std::fs::canonicalize(cwd.trim()).unwrap(), std::fs::canonicalize(&sb.fixture.alpha).unwrap());
     }
 }
