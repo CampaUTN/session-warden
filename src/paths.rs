@@ -31,7 +31,10 @@ pub fn config_file() -> PathBuf {
 
 /// Cache, log and lock files.
 pub fn data_dir() -> PathBuf {
-    let dir = dirs::data_local_dir().unwrap_or_else(home).join("claude-warden");
+    let dir = match std::env::var_os("CLAUDE_WARDEN_DATA_DIR") {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => dirs::data_local_dir().unwrap_or_else(home).join("claude-warden"),
+    };
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
