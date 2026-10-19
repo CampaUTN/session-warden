@@ -1,0 +1,10 @@
+{
+  "mode": "encrypted",
+  "repo": "~/claude-sessions-backup",
+  "keyFile": "~/.claude-sessions-backup.key",
+  "ghUser": "",
+  "sources": [
+    { "name": "projects", "path": "~/.claude/projects" },
+    { "name": "history.jsonl", "path": "~/.claude/history.jsonl" }
+  ]
+}
