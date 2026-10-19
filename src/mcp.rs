@@ -268,12 +268,23 @@ fn session(id: Option<&str>) -> Result<Session, String> {
 
 /// The most recently written transcript of the project folder for `cwd`.
 fn current_in(projects: &Path, cwd: &Path) -> Option<Session> {
-    let want = share::project_dir_name(&cwd.to_string_lossy());
+    // The same folder can be spelled several ways when symlinks are involved (on macOS the temp
+    // folder /var is /private/var): try it as given, resolved, and as the shell's $PWD.
+    let mut wanted = vec![share::project_dir_name(&cwd.to_string_lossy())];
+    if let Ok(real) = fs::canonicalize(cwd) {
+        let real = real.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        wanted.push(share::project_dir_name(&real));
+    }
+    if let Some(pwd) = std::env::var_os("PWD") {
+        if fs::canonicalize(&pwd).ok() == fs::canonicalize(cwd).ok() {
+            wanted.push(share::project_dir_name(&pwd.to_string_lossy()));
+        }
+    }
     // Claude Code may write the drive letter in either case ("C--" or "c--").
     let dirs: Vec<PathBuf> = fs::read_dir(projects)
         .ok()?
         .flatten()
-        .filter(|d| d.file_name().to_string_lossy().eq_ignore_ascii_case(&want))
+        .filter(|d| wanted.iter().any(|w| d.file_name().to_string_lossy().eq_ignore_ascii_case(w)))
         .map(|d| d.path())
         .collect();
     let newest = dirs
