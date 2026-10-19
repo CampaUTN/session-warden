@@ -1,7 +1,7 @@
 {
   "mode": "encrypted",
-  "repo": "~/claude-sessions-backup",
-  "keyFile": "~/.claude-sessions-backup.key",
+  "repo": "~/claude-warden-vault",
+  "keyFile": "~/.claude-warden.key",
   "ghUser": "",
   "sources": [
     { "name": "projects", "path": "~/.claude/projects" },

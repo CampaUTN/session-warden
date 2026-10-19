@@ -1,15 +1,15 @@
-// Backup incremental de las sesiones de Claude Code a un repo git propio.
+// Incremental backup of Claude Code sessions to a git repo you own.
 //
-//   node backup.mjs run              copia lo nuevo, commitea y pushea
-//   node backup.mjs restore <dir>    reconstruye los archivos en <dir>
-//   node backup.mjs init-key         genera la clave para el modo cifrado
+//   node backup.mjs run              copy what's new, commit, push
+//   node backup.mjs restore <dir>    rebuild the original files in <dir>
+//   node backup.mjs init-key         generate the key for encrypted mode
 //
-// Modos (config.json → "mode"):
-//   plain      copia los archivos tal cual. git ya sube solo los deltas.
-//   encrypted  AES-256-GCM por bloques de 256 KB: un .jsonl solo crece al final, asi que
-//              solo se re-cifra y se sube el ultimo bloque. Los nombres tambien van cifrados.
+// Modes (config.json → "mode"):
+//   plain      copies files as they are. git already uploads only the deltas.
+//   encrypted  AES-256-GCM in 256 KB chunks: a .jsonl only grows at the end, so only its
+//              last chunk gets re-encrypted and uploaded. File names are encrypted too.
 //
-// Sin dependencias: solo Node y git.
+// No dependencies: just Node and git.
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -20,14 +20,15 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHUNK = 256 * 1024;
-const GITHUB_MAX = 95 * 1024 * 1024; // GitHub rechaza archivos de mas de 100 MB
+const GITHUB_MAX = 95 * 1024 * 1024; // GitHub rejects files over 100 MB
 
 const expand = (p) => p.replace(/^~(?=$|[\\/])/, os.homedir());
 
 function loadConfig() {
-  const file = process.env.CLAUDE_BACKUP_CONFIG || path.join(HERE, "config.json");
+  let file = process.env.CLAUDE_WARDEN_CONFIG || path.join(HERE, "config.json");
+  if (!fs.existsSync(file)) file = path.join(HERE, "config.example.json");
   const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
-  if (!["plain", "encrypted"].includes(cfg.mode)) throw new Error(`mode invalido: ${cfg.mode} (plain | encrypted)`);
+  if (!["plain", "encrypted"].includes(cfg.mode)) throw new Error(`invalid mode: ${cfg.mode} (plain | encrypted)`);
   return {
     ...cfg,
     repo: expand(cfg.repo),
@@ -50,13 +51,13 @@ function ensureRepo(cfg) {
   fs.mkdirSync(cfg.repo, { recursive: true });
   if (!fs.existsSync(path.join(cfg.repo, ".git"))) {
     git(cfg.repo, "init", "-q", "-b", "main");
-    log(`repo creado en ${cfg.repo}`);
+    log(`created repo at ${cfg.repo}`);
   }
   const ignore = path.join(cfg.repo, ".gitignore");
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, ".state.json\n");
 }
 
-// Recorre las fuentes y devuelve [{ rel, abs, size, mtimeMs }]; rel = "<fuente>/<ruta>".
+// Walks the sources and yields { rel, abs, size, mtimeMs }; rel = "<source>/<path>".
 function* walk(sources) {
   for (const src of sources) {
     if (!fs.existsSync(src.path)) continue;
@@ -73,7 +74,7 @@ function* walk(sources) {
         if (e.isDirectory()) stack.push(abs);
         else if (e.isFile()) {
           const st = fs.statSync(abs);
-          const rel = src.name + "/" + path.relative(src.path, abs).split(path.sep).join("/");
+          const rel = (src.name ? src.name + "/" : "") + path.relative(src.path, abs).split(path.sep).join("/");
           yield { rel, abs, size: st.size, mtimeMs: st.mtimeMs };
         }
       }
@@ -81,13 +82,13 @@ function* walk(sources) {
   }
 }
 
-// ---- cifrado ----------------------------------------------------------------
+// ---- encryption -------------------------------------------------------------
 
 function readKey(cfg) {
   if (!fs.existsSync(cfg.keyFile))
-    throw new Error(`no existe la clave ${cfg.keyFile}. Generala con: node backup.mjs init-key`);
+    throw new Error(`key not found at ${cfg.keyFile}. Generate it with: node backup.mjs init-key`);
   const key = Buffer.from(fs.readFileSync(cfg.keyFile, "utf8").trim(), "base64");
-  if (key.length !== 32) throw new Error("la clave tiene que ser de 32 bytes en base64");
+  if (key.length !== 32) throw new Error("the key must be 32 bytes, base64-encoded");
   return key;
 }
 
@@ -120,7 +121,7 @@ function run() {
   const statePath = path.join(cfg.repo, ".state.json");
   const state = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : {};
   if (state.mode && state.mode !== cfg.mode)
-    log(`AVISO: el repo venia en modo ${state.mode} y ahora es ${cfg.mode}. Lo ya subido en ${state.mode} sigue en el historial de git.`);
+    log(`WARNING: this repo was in ${state.mode} mode and is now ${cfg.mode}. Whatever was pushed in ${state.mode} stays in git history.`);
   const files = state.files ?? {};
   const key = cfg.mode === "encrypted" ? readKey(cfg) : null;
   const index = key ? loadIndex(cfg, key) : null;
@@ -131,10 +132,10 @@ function run() {
     if (prev && prev.mode === cfg.mode && prev.size === f.size && prev.mtimeMs === f.mtimeMs) continue;
 
     let data;
-    try { data = fs.readFileSync(f.abs); } catch { continue; } // archivo en uso o borrado a mitad de camino
+    try { data = fs.readFileSync(f.abs); } catch { continue; } // locked, or deleted mid-run
 
     if (cfg.mode === "plain") {
-      if (data.length > GITHUB_MAX) { log(`omitido por tamano (>95 MB): ${f.rel}`); continue; }
+      if (data.length > GITHUB_MAX) { log(`skipped, over 95 MB: ${f.rel}`); continue; }
       const dest = path.join(cfg.repo, "plain", ...f.rel.split("/"));
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, data);
@@ -151,7 +152,7 @@ function run() {
         const part = data.subarray(i * CHUNK, (i + 1) * CHUNK);
         const h = sha(part);
         next.push(h);
-        if (hashes[i] === h) continue; // bloque igual: no se toca, git no sube nada
+        if (hashes[i] === h) continue; // unchanged chunk: left alone, so git uploads nothing for it
         fs.writeFileSync(path.join(dir, String(i).padStart(6, "0")), seal(key, part, `${name}/${i}`));
         bytes += part.length;
       }
@@ -167,26 +168,26 @@ function run() {
 
   git(cfg.repo, "add", "-A");
   if (!git(cfg.repo, "status", "--porcelain")) {
-    log("sin cambios");
+    log("no changes");
     return;
   }
-  git(cfg.repo, "commit", "-q", "-m", `backup ${new Date().toISOString()} (${changed} archivos)`);
-  log(`${changed} archivos, ${(bytes / 1024 / 1024).toFixed(1)} MB nuevos`);
+  git(cfg.repo, "commit", "-q", "-m", `backup ${new Date().toISOString()} (${changed} files)`);
+  log(`${changed} files, ${(bytes / 1024 / 1024).toFixed(1)} MB new`);
 
   const remotes = git(cfg.repo, "remote");
-  if (remotes.includes("origin")) {
+  if (remotes.split("\n").includes("origin")) {
     const env = { ...process.env };
-    // gh entrega el token de la cuenta elegida; sin "ghUser" se usa la credencial normal de git.
+    // With "ghUser", push with that gh account's token; otherwise git's usual credentials apply.
     if (cfg.ghUser) {
       const t = spawnSync("gh", ["auth", "token", "--user", cfg.ghUser], { encoding: "utf8" });
       if (t.status === 0) env.GH_TOKEN = t.stdout.trim();
     }
     const branch = git(cfg.repo, "rev-parse", "--abbrev-ref", "HEAD");
     const r = spawnSync("git", ["push", "-q", "origin", branch], { cwd: cfg.repo, encoding: "utf8", env });
-    if (r.status !== 0) throw new Error(`push fallo: ${r.stderr}`);
-    log("pusheado");
+    if (r.status !== 0) throw new Error(`push failed: ${r.stderr}`);
+    log("pushed");
   } else {
-    log("sin remote 'origin': quedo commiteado solo en local");
+    log("no 'origin' remote: committed locally only");
   }
 }
 
@@ -205,7 +206,7 @@ function saveIndex(cfg, key, index) {
 // ---- restore ----------------------------------------------------------------
 
 function restore(dest) {
-  if (!dest) throw new Error("uso: node backup.mjs restore <carpeta-destino>");
+  if (!dest) throw new Error("usage: node backup.mjs restore <target-dir>");
   const cfg = loadConfig();
   dest = path.resolve(expand(dest));
   let n = 0;
@@ -229,18 +230,18 @@ function restore(dest) {
       n++;
     }
   }
-  log(`${n} archivos restaurados en ${dest}`);
+  log(`restored ${n} files to ${dest}`);
 }
 
 // ---- init-key ---------------------------------------------------------------
 
 function initKey() {
   const cfg = loadConfig();
-  if (fs.existsSync(cfg.keyFile)) throw new Error(`ya existe ${cfg.keyFile}; no la piso`);
+  if (fs.existsSync(cfg.keyFile)) throw new Error(`${cfg.keyFile} already exists; not overwriting it`);
   fs.mkdirSync(path.dirname(cfg.keyFile), { recursive: true });
   fs.writeFileSync(cfg.keyFile, crypto.randomBytes(32).toString("base64") + "\n", { mode: 0o600 });
-  log(`clave creada en ${cfg.keyFile}`);
-  log("Guardala tambien en tu gestor de contrasenas: sin ella el backup cifrado no se puede leer.");
+  log(`key created at ${cfg.keyFile}`);
+  log("Save a copy in your password manager: without it the encrypted backup can't be read.");
 }
 
 const [cmd, arg] = process.argv.slice(2);
@@ -249,7 +250,7 @@ try {
   else if (cmd === "restore") restore(arg);
   else if (cmd === "init-key") initKey();
   else {
-    console.log("uso: node backup.mjs run | restore <dir> | init-key");
+    console.log("usage: node backup.mjs run | restore <dir> | init-key");
     process.exitCode = 2;
   }
 } catch (e) {

@@ -1,12 +1,12 @@
-# Registra una tarea programada que corre el backup cada hora, sin abrir ventanas.
-# Desinstalar: Unregister-ScheduledTask -TaskName ClaudeSessionsBackup -Confirm:$false
+# Registers a scheduled task that runs the backup every hour, without opening any window.
+# Uninstall: Unregister-ScheduledTask -TaskName ClaudeWardenBackup -Confirm:$false
 param([int]$EveryMinutes = 60)
 
 $script = Join-Path $PSScriptRoot "backup.mjs"
 $node = (Get-Command node).Source
-$log = Join-Path $env:LOCALAPPDATA "claude-sessions-backup.log"
+$log = Join-Path $env:LOCALAPPDATA "claude-warden-backup.log"
 
-# conhost --headless evita el parpadeo de una consola cada vez que corre.
+# conhost --headless keeps a console window from flashing on every run.
 $action = New-ScheduledTaskAction -Execute "conhost.exe" `
     -Argument "--headless cmd /c `"`"$node`" `"$script`" run >> `"$log`" 2>&1`""
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
@@ -14,7 +14,7 @@ $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopIfGoingOnBatteries `
     -AllowStartIfOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
 
-Register-ScheduledTask -TaskName "ClaudeSessionsBackup" -Action $action -Trigger $trigger `
-    -Settings $settings -Description "Backup de ~/.claude/projects a un repo git (claude-sessions)" -Force | Out-Null
+Register-ScheduledTask -TaskName "ClaudeWardenBackup" -Action $action -Trigger $trigger `
+    -Settings $settings -Description "Claude Warden: back up Claude Code sessions to a git repo" -Force | Out-Null
 
-Write-Host "Tarea ClaudeSessionsBackup registrada: cada $EveryMinutes min. Log: $log"
+Write-Host "Task ClaudeWardenBackup registered: every $EveryMinutes min. Log: $log"

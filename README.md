@@ -1,40 +1,67 @@
-# claude-sessions
+# Claude Warden
 
-## tray/ — historial de sesiones en la bandeja del sistema
+Keeps an eye on your Claude Code sessions, wherever you started them: the desktop app,
+VS Code or the terminal.
 
-Lista todas las sesiones de Claude Code (app de escritorio, VS Code y CLI) leyendo
-`~/.claude/projects/*/*.jsonl`. Clic en el icono → buscador; Enter retoma la sesión
-en Windows Terminal (`claude --resume <id>` en la carpeta original).
+- **Tray app.** Click the icon to search every session and resume one with Enter.
+- **Backup.** Every hour, it copies your sessions to a git repo you own, so they're never lost.
+  Claude Code deletes sessions after 30 days of inactivity by default.
 
-```bash
-tray/build.cmd
-```
+Windows only for now. No dependencies to install: the tray app builds with the C# compiler
+that ships with Windows, and the backup only needs Node and git.
 
-Compila con el `csc.exe` de .NET Framework que ya trae Windows; sale `tray/bin/ClaudeSessions.exe`.
-"Iniciar con Windows" está en el menú del clic derecho del icono.
+> Not affiliated with or endorsed by Anthropic. "Claude" is a trademark of Anthropic.
 
-Diagnóstico sin UI: `ClaudeSessions.exe --dump salida.tsv`.
-
-## backup/ — backup incremental a un repo git
-
-`backup/config.json` define qué se copia (`~/.claude/projects` y `~/.claude/history.jsonl`),
-a qué repo local (`~/claude-sessions-backup`, fuera de OneDrive) y en qué modo:
-
-| `mode` | Qué sube | Incremental |
-|--------|----------|-------------|
-| `plain` | los archivos tal cual | git sube solo los deltas |
-| `encrypted` | AES-256-GCM en bloques de 256 KB, nombres incluidos | solo se re-cifran los bloques que cambiaron (en un `.jsonl`, el último) |
+## Tray app
 
 ```bash
-node backup/backup.mjs init-key           # solo modo cifrado: genera ~/.claude-sessions-backup.key
-node backup/backup.mjs run                # copia lo nuevo, commitea y pushea si hay remote
-node backup/backup.mjs restore <carpeta>  # reconstruye los archivos originales
-powershell -File backup/install-task.ps1  # lo corre cada hora (tarea programada)
+tray\build.cmd
+tray\bin\ClaudeWarden.exe
 ```
 
-**La clave es lo único que no está en el backup.** Si se pierde, el backup cifrado no se
-puede leer: guardala en el gestor de contraseñas.
+It reads `~/.claude/projects/*/*.jsonl` (or `$CLAUDE_CONFIG_DIR/projects`) and shows the title,
+project, origin (App, VS Code, CLI) and last activity for each session.
 
-Cambiar de `plain` a `encrypted` no borra lo que ya se subió en plano: queda en el historial de git.
+- **Enter** or double-click: opens Windows Terminal in the session's folder and runs `claude --resume <id>`.
+- **Right-click a session:** copy the resume command or ID, open the folder, show the transcript.
+- **Right-click the tray icon:** Start with Windows, Exit.
 
-El backup nunca borra: si Claude Code elimina una sesión vieja, su copia sigue en el repo.
+Uses about 15–50 MB of RAM. Debug without the UI: `ClaudeWarden.exe --dump out.tsv`.
+
+## Backup
+
+```bash
+copy backup\config.example.json backup\config.json
+node backup/backup.mjs init-key           # encrypted mode only: creates ~/.claude-warden.key
+node backup/backup.mjs run                # copies what's new, commits, pushes if there's a remote
+powershell -File backup/install-task.ps1  # runs it every hour
+```
+
+`backup/config.json` sets what gets copied (`~/.claude/projects` and `~/.claude/history.jsonl`
+by default), which local repo it goes to (`~/claude-warden-vault`) and the mode:
+
+| `mode` | What's uploaded | Incremental |
+|--------|-----------------|-------------|
+| `plain` | the files as they are | git uploads only the deltas |
+| `encrypted` | AES-256-GCM in 256 KB chunks, file names included | only changed chunks are re-encrypted; for a `.jsonl`, that's the last one |
+
+To push to GitHub, create a **private** repo and add it as `origin` in `~/claude-warden-vault`:
+
+```bash
+git -C ~/claude-warden-vault remote add origin https://github.com/<you>/claude-warden-vault.git
+```
+
+Restore with `node backup/backup.mjs restore <dir>`.
+
+**Read before you turn it on:**
+
+- Transcripts contain everything Claude saw: code, command output and any secret that showed
+  up in a terminal. Use `encrypted` unless you're sure.
+- **The key is the one thing that isn't in the backup.** Lose it and the encrypted backup is
+  unreadable. Keep a copy in your password manager.
+- Switching from `plain` to `encrypted` doesn't erase what was already pushed: it stays in git history.
+- The backup never deletes. When Claude Code removes an old session, its copy stays in the repo.
+
+## License
+
+MIT

@@ -1,6 +1,6 @@
-// Claude Sessions — icono de bandeja con el historial de sesiones de Claude Code.
-// Lee ~/.claude/projects/*/*.jsonl (todas: app de escritorio, VS Code y CLI).
-// C# 5 a proposito: compila con el csc.exe que trae Windows (ver build.cmd).
+// Claude Warden — a system tray icon with the history of your Claude Code sessions.
+// Reads ~/.claude/projects/*/*.jsonl, so it sees every session: desktop app, VS Code and CLI.
+// Deliberately C# 5: it compiles with the csc.exe that ships with Windows (see build.cmd).
 
 using System;
 using System.Collections.Generic;
@@ -17,7 +17,7 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace ClaudeSessions
+namespace ClaudeWarden
 {
     class Session
     {
@@ -67,7 +67,7 @@ namespace ClaudeSessions
             }
         }
 
-        // Relee solo los archivos que cambiaron desde la ultima vez.
+        // Only re-reads the files that changed since the last call.
         public static List<Session> Load()
         {
             lock (gate)
@@ -129,7 +129,7 @@ namespace ClaudeSessions
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
 
-            // Sesiones sin ningun mensaje humano (solo snapshots, etc.) no aportan nada.
+            // Sessions without a single human message (only snapshots, etc.) are noise.
             if (s.FirstPrompt == null && s.Title == null) return null;
             if (s.Title == null) s.Title = s.FirstPrompt;
             if (s.Origin == null) s.Origin = "?";
@@ -170,7 +170,7 @@ namespace ClaudeSessions
             }
         }
 
-        // Titulo y ultimo prompt se re-escriben al final del archivo; con leer la cola alcanza.
+        // The title and last prompt get re-appended at the end of the file, so reading the tail is enough.
         static void ReadTail(FileInfo fi, Session s)
         {
             const int window = 512 * 1024;
@@ -231,7 +231,7 @@ namespace ClaudeSessions
         static readonly Regex cmdName = new Regex("<command-name>(.*?)</command-name>", RegexOptions.Singleline);
         static readonly Regex cmdArgs = new Regex("<command-args>(.*?)</command-args>", RegexOptions.Singleline);
 
-        // Texto escrito por una persona, o null si la linea es un tool_result, meta, recordatorio, etc.
+        // Text typed by a person, or null if the line is a tool_result, meta entry, reminder, etc.
         static string HumanText(Dictionary<string, object> o)
         {
             if (o == null) return null;
@@ -263,7 +263,7 @@ namespace ClaudeSessions
             if (text == null) return null;
 
             text = text.Trim();
-            if (text.StartsWith("<command-name>") || text.Contains("<command-name>"))
+            if (text.Contains("<command-name>"))
             {
                 var m = cmdName.Match(text);
                 if (!m.Success) return null;
@@ -316,7 +316,7 @@ namespace ClaudeSessions
 
         public PopupForm()
         {
-            Text = "Sesiones de Claude";
+            Text = "Claude Warden";
             FormBorderStyle = FormBorderStyle.FixedToolWindow;
             ControlBox = false;
             ShowInTaskbar = false;
@@ -334,7 +334,7 @@ namespace ClaudeSessions
             search.Dock = DockStyle.Fill;
             originFilter.Dock = DockStyle.Fill;
             originFilter.DropDownStyle = ComboBoxStyle.DropDownList;
-            originFilter.Items.AddRange(new object[] { "Todas", "App", "VS Code", "CLI" });
+            originFilter.Items.AddRange(new object[] { "All", "App", "VS Code", "CLI" });
             originFilter.SelectedIndex = 0;
             top.Controls.Add(search, 0, 0);
             top.Controls.Add(originFilter, 1, 0);
@@ -345,10 +345,10 @@ namespace ClaudeSessions
             list.HideSelection = false;
             list.MultiSelect = false;
             list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-            list.Columns.Add("Sesión", S(330));
-            list.Columns.Add("Proyecto", S(140));
-            list.Columns.Add("Origen", S(60));
-            list.Columns.Add("Cuándo", S(80));
+            list.Columns.Add("Session", S(330));
+            list.Columns.Add("Project", S(140));
+            list.Columns.Add("Origin", S(60));
+            list.Columns.Add("When", S(80));
 
             details.Dock = DockStyle.Bottom;
             details.Height = S(78);
@@ -359,7 +359,7 @@ namespace ClaudeSessions
             status.Dock = DockStyle.Bottom;
             status.Height = S(20);
             status.ForeColor = SystemColors.GrayText;
-            status.Text = "Enter: retomar · Clic derecho: más opciones · Esc: cerrar";
+            status.Text = "Enter: resume · Right-click: more · Esc: close";
 
             Controls.Add(list);
             Controls.Add(details);
@@ -367,12 +367,12 @@ namespace ClaudeSessions
             Controls.Add(top);
 
             var menu = new ContextMenuStrip();
-            menu.Items.Add("Retomar en terminal", null, delegate { Resume(Selected); });
-            menu.Items.Add("Copiar comando de resume", null, delegate { CopyResume(Selected); });
-            menu.Items.Add("Copiar ID de sesión", null, delegate { if (Selected != null) Clipboard.SetText(Selected.Id); });
+            menu.Items.Add("Resume in terminal", null, delegate { Resume(Selected); });
+            menu.Items.Add("Copy resume command", null, delegate { CopyResume(Selected); });
+            menu.Items.Add("Copy session ID", null, delegate { if (Selected != null) Clipboard.SetText(Selected.Id); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Abrir carpeta del proyecto", null, delegate { OpenFolder(Selected); });
-            menu.Items.Add("Mostrar transcript (.jsonl)", null, delegate
+            menu.Items.Add("Open project folder", null, delegate { OpenFolder(Selected); });
+            menu.Items.Add("Show transcript (.jsonl)", null, delegate
             {
                 if (Selected != null) Process.Start("explorer.exe", "/select,\"" + Selected.FilePath + "\"");
             });
@@ -398,7 +398,7 @@ namespace ClaudeSessions
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            SendMessage(search.Handle, EM_SETCUEBANNER, (IntPtr)1, "Buscar por título, prompt, carpeta o ID…");
+            SendMessage(search.Handle, EM_SETCUEBANNER, (IntPtr)1, "Search by title, prompt, folder or ID…");
         }
 
         public void ShowPopup()
@@ -453,16 +453,16 @@ namespace ClaudeSessions
             int idx = prevId == null ? 0 : Math.Max(0, shown.FindIndex(s => s.Id == prevId));
             if (shown.Count > 0) { list.Items[idx].Selected = true; list.EnsureVisible(idx); }
             ShowDetails();
-            Text = "Sesiones de Claude — " + shown.Count + (shown.Count == all.Count ? "" : " de " + all.Count);
+            Text = "Claude Warden — " + shown.Count + (shown.Count == all.Count ? "" : " of " + all.Count) + " sessions";
         }
 
         void ShowDetails()
         {
             var s = Selected;
             if (s == null) { details.Text = ""; return; }
-            details.Text = "Primer prompt: " + (s.FirstPrompt ?? "—") + "\n"
-                + "Último prompt: " + (s.LastPrompt ?? "—") + "\n"
-                + s.Cwd + "  ·  " + s.Id + "  ·  " + s.LastWrite.ToString("dd/MM/yyyy HH:mm");
+            details.Text = "First prompt: " + (s.FirstPrompt ?? "—") + "\n"
+                + "Last prompt: " + (s.LastPrompt ?? "—") + "\n"
+                + s.Cwd + "  ·  " + s.Id + "  ·  " + s.LastWrite.ToString("yyyy-MM-dd HH:mm");
         }
 
         void OnSearchKey(object sender, KeyEventArgs e)
@@ -486,12 +486,12 @@ namespace ClaudeSessions
         static string When(DateTime t)
         {
             var d = DateTime.Now - t;
-            if (d.TotalMinutes < 1) return "recién";
-            if (d.TotalMinutes < 60) return "hace " + (int)d.TotalMinutes + " min";
-            if (t.Date == DateTime.Today) return "hoy " + t.ToString("HH:mm");
-            if (t.Date == DateTime.Today.AddDays(-1)) return "ayer " + t.ToString("HH:mm");
+            if (d.TotalMinutes < 1) return "just now";
+            if (d.TotalMinutes < 60) return (int)d.TotalMinutes + " min ago";
+            if (t.Date == DateTime.Today) return "today " + t.ToString("HH:mm");
+            if (t.Date == DateTime.Today.AddDays(-1)) return "yesterday " + t.ToString("HH:mm");
             if (d.TotalDays < 7) return t.ToString("ddd HH:mm");
-            return t.ToString(t.Year == DateTime.Now.Year ? "dd MMM" : "dd/MM/yy");
+            return t.ToString(t.Year == DateTime.Now.Year ? "MMM d" : "yyyy-MM-dd");
         }
 
         static string ResumeCommand(Session s)
@@ -511,7 +511,7 @@ namespace ClaudeSessions
         {
             if (s == null) return;
             if (Directory.Exists(s.Cwd)) Process.Start("explorer.exe", "\"" + s.Cwd + "\"");
-            else MessageBox.Show(this, "La carpeta ya no existe:\n" + s.Cwd, Text);
+            else MessageBox.Show(this, "This folder no longer exists:\n" + s.Cwd, Text);
         }
 
         void Resume(Session s)
@@ -519,11 +519,11 @@ namespace ClaudeSessions
             if (s == null) return;
             if (string.IsNullOrEmpty(s.Cwd) || !Directory.Exists(s.Cwd))
             {
-                // claude --resume busca la sesion por la carpeta; si se borro (p. ej. un worktree), no hay donde abrirla.
+                // claude --resume looks the session up by folder; if it was deleted (e.g. a worktree), there's nowhere to open it.
                 MessageBox.Show(this,
-                    "La carpeta de esta sesión ya no existe:\n" + s.Cwd + "\n\n"
-                    + "Si la volvés a crear (por ejemplo, el worktree), se puede retomar. "
-                    + "El transcript sigue en:\n" + s.FilePath, Text);
+                    "This session's folder no longer exists:\n" + s.Cwd + "\n\n"
+                    + "Recreate it (for example, the worktree) to resume it. "
+                    + "The transcript is still at:\n" + s.FilePath, Text);
                 return;
             }
 
@@ -539,7 +539,7 @@ namespace ClaudeSessions
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "No se pudo abrir la terminal: " + ex.Message, Text);
+                MessageBox.Show(this, "Couldn't open a terminal: " + ex.Message, Text);
             }
         }
     }
@@ -547,7 +547,7 @@ namespace ClaudeSessions
     class TrayApp : ApplicationContext
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunName = "ClaudeSessions";
+        const string RunName = "ClaudeWarden";
 
         readonly NotifyIcon tray = new NotifyIcon();
         readonly PopupForm popup = new PopupForm();
@@ -556,26 +556,26 @@ namespace ClaudeSessions
         public TrayApp()
         {
             var menu = new ContextMenuStrip();
-            menu.Items.Add("Abrir", null, delegate { popup.ShowPopup(); });
-            autostart = new ToolStripMenuItem("Iniciar con Windows", null, delegate { ToggleAutostart(); });
+            menu.Items.Add("Open", null, delegate { popup.ShowPopup(); });
+            autostart = new ToolStripMenuItem("Start with Windows", null, delegate { ToggleAutostart(); });
             autostart.Checked = AutostartEnabled();
             menu.Items.Add(autostart);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Salir", null, delegate { tray.Visible = false; Application.Exit(); });
+            menu.Items.Add("Exit", null, delegate { tray.Visible = false; Application.Exit(); });
 
             tray.Icon = MakeIcon();
-            tray.Text = "Sesiones de Claude";
+            tray.Text = "Claude Warden";
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (o, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
-                // El clic en el icono primero desactiva el popup (lo oculta); no reabrirlo en ese mismo clic.
+                // Clicking the icon first deactivates (hides) the popup; don't reopen it on that same click.
                 if (popup.Visible || (DateTime.Now - popup.HiddenAt).TotalMilliseconds < 300) return;
                 popup.ShowPopup();
             };
             tray.Visible = true;
 
-            var h = popup.Handle; // crea el handle para poder hacer BeginInvoke antes de mostrarlo
+            var h = popup.Handle; // create the handle so BeginInvoke works before the popup is first shown
             popup.Reload();
         }
 
@@ -602,12 +602,11 @@ namespace ClaudeSessions
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 using (var b = new SolidBrush(Color.FromArgb(217, 119, 87)))
                     g.FillEllipse(b, 1, 1, 30, 30);
                 using (var pen = new Pen(Color.White, 3f))
                 {
-                    // reloj: historial
+                    // a clock: history
                     g.DrawEllipse(pen, 8, 8, 16, 16);
                     g.DrawLine(pen, 16, 11, 16, 16);
                     g.DrawLine(pen, 16, 16, 20, 19);
@@ -625,18 +624,18 @@ namespace ClaudeSessions
         [STAThread]
         static void Main(string[] args)
         {
-            // ClaudeSessions.exe --dump salida.tsv: vuelca lo que ve el indice, para diagnosticar sin abrir la UI.
+            // ClaudeWarden.exe --dump out.tsv: writes what the index sees, for debugging without the UI.
             if (args.Length == 2 && args[0] == "--dump")
             {
                 var sw = Stopwatch.StartNew();
                 var rows = Store.Load();
                 var lines = rows.Select(s => string.Join("\t", s.LastWrite.ToString("yyyy-MM-dd HH:mm"), s.Origin, s.Project, s.Title, s.Cwd));
-                File.WriteAllLines(args[1], new[] { rows.Count + " sesiones en " + sw.ElapsedMilliseconds + " ms" }.Concat(lines));
+                File.WriteAllLines(args[1], new[] { rows.Count + " sessions in " + sw.ElapsedMilliseconds + " ms" }.Concat(lines));
                 return;
             }
 
             bool created;
-            using (new Mutex(true, @"Local\ClaudeSessionsTray", out created))
+            using (new Mutex(true, @"Local\ClaudeWardenTray", out created))
             {
                 if (!created) return;
                 SetProcessDPIAware();
