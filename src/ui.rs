@@ -5,7 +5,9 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::{Local, TimeZone};
+use chrono::Local;
+
+use crate::sessions::{date, when};
 use eframe::egui::{self, Align, Key, Label, Layout, RichText, Sense, TextEdit, ViewportCommand};
 use egui_extras::{Column, TableBuilder};
 
@@ -886,35 +888,6 @@ impl eframe::App for Popup {
             Tab::Sessions => self.sessions_tab(ctx, enter),
             Tab::Backup => self.backup_tab(ctx),
         }
-    }
-}
-
-fn local(ms: u64) -> Option<chrono::DateTime<Local>> {
-    Local.timestamp_millis_opt(ms as i64).single()
-}
-
-fn date(ms: u64) -> String {
-    local(ms).map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
-}
-
-fn when(ms: u64) -> String {
-    let Some(t) = local(ms) else { return String::new() };
-    let now = Local::now();
-    let mins = (now - t).num_minutes();
-    if mins < 1 {
-        "just now".into()
-    } else if mins < 60 {
-        format!("{} min ago", mins)
-    } else if t.date_naive() == now.date_naive() {
-        t.format("today %H:%M").to_string()
-    } else if Some(t.date_naive()) == now.date_naive().pred_opt() {
-        t.format("yesterday %H:%M").to_string()
-    } else if (now - t).num_days() < 7 {
-        t.format("%a %H:%M").to_string()
-    } else if t.format("%Y").to_string() == now.format("%Y").to_string() {
-        t.format("%b %-d").to_string()
-    } else {
-        t.format("%Y-%m-%d").to_string()
     }
 }
 

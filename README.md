@@ -6,6 +6,8 @@ Keeps an eye on your Claude Code sessions, wherever you started them: the deskto
 VS Code or the terminal. Windows, macOS and Linux.
 
 - **Tray icon.** Click it, or press `Ctrl+Alt+C`, to search every session and resume one with Enter.
+- **Command line.** `warden` opens a terminal UI (a few MB of RAM, works over SSH), and every
+  action has a command for scripts.
 - **Share.** Send a session to a teammate as a `.warden` file, with secrets redacted. They
   double-click it and continue where you left off.
 - **Backup.** Every hour it copies your sessions, project memory, `CLAUDE.md` and skills to a git
@@ -28,6 +30,32 @@ and run it. To have it start with your session, right-click the icon → **Start
   On GNOME, install the *AppIndicator and KStatusNotifierItem Support* extension to see the icon.
 
 Or build it: `cargo build --release` (Linux also needs `libgtk-3-dev libxdo-dev libayatana-appindicator3-dev`).
+
+## Command line
+
+Two binaries come in each release: `claude-warden` (tray and popup) and `warden` (command line
+and terminal UI). Put `warden` on your PATH.
+
+```
+warden                         terminal UI (or `ls` when output isn't a terminal)
+warden ls [SEARCH] [--json] [--all]
+warden show ID                 details of a session (an ID prefix is enough everywhere)
+warden resume ID               resume a session in this terminal
+warden send ID [FILE]          export a session as a .warden file, secrets redacted
+warden import FILE             open a shared .warden session
+warden sync on|off ID          include or exclude a session from the backup
+warden backup status|run       show the backup state, or back up what's new now
+warden backup restore DIR      rebuild every backed-up file in DIR
+warden backup init-key         generate the key for encrypted mode
+warden paths                   where the config, cache and log live
+```
+
+In the terminal UI: `/` searches, `↑↓` or `j k` move, **Enter resumes the session right there**,
+`s` sends it (the file lands in the current folder), `x` includes or excludes it from the backup,
+`b` shows the backup and runs it, `q` quits.
+
+Why two binaries: on Windows an app is either windowed or a console program. The tray must not
+open a console, and a terminal UI must own its console, so each gets its own.
 
 ## The popup
 

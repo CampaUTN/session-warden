@@ -55,11 +55,10 @@ jobs:
           mkdir dist
           out=target/${{ matrix.target }}/release
           name=claude-warden-${{ matrix.target }}
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "$out/claude-warden.exe" "dist/$name.exe"
-          else
-            cp "$out/claude-warden" "dist/$name"
-          fi
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          # Two binaries: the tray app and the command line / terminal UI.
+          cp "$out/claude-warden$ext" "dist/$name$ext"
+          cp "$out/warden$ext" "dist/warden-${{ matrix.target }}$ext"
           ls -l dist
 
       - uses: actions/upload-artifact@v4

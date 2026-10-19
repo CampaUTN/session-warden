@@ -27,6 +27,8 @@ hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
 gethostname = "1"
+# Terminal UI
+ratatui = "0.29"
 png = "0.17"
 # Sharing sessions
 zip = { version = "2", default-features = false, features = ["deflate"] }

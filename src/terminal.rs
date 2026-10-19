@@ -18,6 +18,42 @@ pub fn resume_line(s: &Session) -> String {
 /// How to invoke Claude Code. The native installer puts it in ~/.local/bin, which isn't always
 /// on PATH (the desktop app and the IDE extensions ship their own copy), so plain `claude`
 /// can fail in a fresh terminal.
+/// Path to Claude Code's binary, for running it directly (the TUI resumes in its own terminal).
+pub fn claude_path() -> std::path::PathBuf {
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    if let Some(p) = names.iter().find_map(|n| which(n)) {
+        return p;
+    }
+    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let home = paths::home();
+    [
+        home.join(".local").join("bin").join(exe),
+        home.join(".claude").join("local").join(exe),
+        Path::new("/opt/homebrew/bin/claude").to_path_buf(),
+        Path::new("/usr/local/bin/claude").to_path_buf(),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .unwrap_or_else(|| exe.into())
+}
+
+/// Runs `claude --resume <id>` in this terminal and waits for it.
+pub fn resume_here(s: &Session) -> Result<i32, String> {
+    let cwd = s.cwd.as_deref().filter(|c| Path::new(c).is_dir()).ok_or_else(|| {
+        format!("The folder no longer exists: {}", s.cwd.as_deref().unwrap_or("?"))
+    })?;
+    let bin = claude_path();
+    let mut cmd = if bin.extension().and_then(|e| e.to_str()) == Some("cmd") {
+        let mut c = Command::new("cmd");
+        c.arg("/c").arg(&bin);
+        c
+    } else {
+        Command::new(&bin)
+    };
+    let status = cmd.args(["--resume", &s.id]).current_dir(cwd).status().map_err(|e| format!("{}: {}", bin.display(), e))?;
+    Ok(status.code().unwrap_or(0))
+}
+
 fn claude_bin() -> String {
     let on_path = if cfg!(windows) { ["claude.exe", "claude.cmd"].iter().any(|n| which(n).is_some()) } else { which("claude").is_some() };
     if on_path {
