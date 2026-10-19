@@ -54,6 +54,11 @@ fn session(dir: &Path, id: &str, lines: &[String], age: Duration) -> PathBuf {
 
 /// Writes the sessions under `projects` and their working folders under `work`.
 pub fn write(projects: &Path, work: &Path) -> Fixture {
+    // Claude Code names projects after the real path of the folder (on macOS the temp folder
+    // /var/... is really /private/var/...), so the fake ones do too.
+    fs::create_dir_all(work).unwrap();
+    let real = fs::canonicalize(work).unwrap();
+    let work = &PathBuf::from(real.to_string_lossy().trim_start_matches(r"\\?\"));
     let alpha = work.join("alpha");
     let beta = work.join("beta");
     fs::create_dir_all(&alpha).unwrap();
