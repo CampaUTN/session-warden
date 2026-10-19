@@ -4,6 +4,9 @@
 
 #[cfg(windows)]
 pub fn register() -> Result<(), String> {
+    if crate::paths::dry_os("register", ".warden") {
+        return Ok(());
+    }
     use crate::paths::quiet;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy();
@@ -33,6 +36,9 @@ pub fn register() -> Result<(), String> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn register() -> Result<(), String> {
+    if crate::paths::dry_os("register", ".warden") {
+        return Ok(());
+    }
     use std::fs;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let share = dirs::data_dir().ok_or("no data dir")?;

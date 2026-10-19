@@ -200,7 +200,7 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
             let redact = args.get("redact").and_then(Value::as_bool).unwrap_or(true);
             let dest = match s("path") {
                 Some(p) => paths::expand(&p),
-                None => unique(&dirs::download_dir().unwrap_or_else(paths::home).join(share::file_name(&target))),
+                None => unique(&paths::downloads().join(share::file_name(&target))),
             };
             let m = share::export(&target, &dest, redact)?;
             let size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);

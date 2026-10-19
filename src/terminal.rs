@@ -20,6 +20,9 @@ pub fn resume_line(s: &Session) -> String {
 /// can fail in a fresh terminal.
 /// Path to Claude Code's binary, for running it directly (the TUI resumes in its own terminal).
 pub fn claude_path() -> std::path::PathBuf {
+    if let Some(bin) = std::env::var_os("CLAUDE_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
+        return bin.into();
+    }
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
     if let Some(p) = names.iter().find_map(|n| which(n)) {
         return p;
@@ -55,6 +58,9 @@ pub fn resume_here(s: &Session) -> Result<i32, String> {
 }
 
 fn claude_bin() -> String {
+    if let Some(bin) = std::env::var_os("CLAUDE_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
+        return quote(&bin.to_string_lossy());
+    }
     let on_path = if cfg!(windows) { ["claude.exe", "claude.cmd"].iter().any(|n| which(n).is_some()) } else { which("claude").is_some() };
     if on_path {
         return "claude".into();
@@ -90,6 +96,9 @@ pub fn resume(s: &Session, template: Option<&str>) -> Result<(), String> {
         format!("The folder no longer exists: {}", s.cwd.as_deref().unwrap_or("?"))
     })?;
     let cmd = format!("{} --resume {}", claude_bin(), s.id);
+    if paths::dry_os("resume", &format!("{}\t{}", cwd, s.id)) {
+        return Ok(());
+    }
 
     if let Some(t) = template.filter(|t| !t.trim().is_empty()) {
         let line = t.replace("{cwd}", cwd).replace("{cmd}", &cmd);
@@ -155,6 +164,9 @@ pub fn open_url(url: &str) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err(format!("not a web address: {}", url));
     }
+    if paths::dry_os("url", url) {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -172,6 +184,9 @@ pub fn open_folder(dir: &str) -> Result<(), String> {
     if !Path::new(dir).is_dir() {
         return Err(format!("The folder no longer exists: {}", dir));
     }
+    if paths::dry_os("folder", dir) {
+        return Ok(());
+    }
     #[cfg(windows)]
     return spawn(Command::new("explorer").arg(dir));
     #[cfg(target_os = "macos")]
@@ -182,6 +197,9 @@ pub fn open_folder(dir: &str) -> Result<(), String> {
 
 /// Opens a file with its default app (the config, in a text editor).
 pub fn open_file(file: &str) -> Result<(), String> {
+    if paths::dry_os("file", file) {
+        return Ok(());
+    }
     #[cfg(windows)]
     return spawn(Command::new("notepad").arg(file));
     #[cfg(target_os = "macos")]
@@ -192,6 +210,9 @@ pub fn open_file(file: &str) -> Result<(), String> {
 
 /// Shows a file selected in the file manager.
 pub fn reveal(file: &str) -> Result<(), String> {
+    if paths::dry_os("reveal", file) {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

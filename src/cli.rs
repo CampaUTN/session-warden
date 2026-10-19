@@ -27,6 +27,7 @@ USAGE:
   warden sync on|off ID          include or exclude a session from the backup
   warden backup status|run       show the backup state, or back up what's new now
   warden backup restore DIR      rebuild every backed-up file in DIR
+  warden backup restore-missing  put back this computer's sessions that no longer exist
   warden backup init-key         generate the key for encrypted mode
   warden paths                   where the config, cache and log live
   warden mcp                     MCP server for Claude Code: claude mcp add --scope user warden -- warden mcp
@@ -117,6 +118,7 @@ pub fn main(default: Default) -> ExitCode {
                     Some(dir) => backup::restore(&cfg, &paths::expand(dir)).map(|n| println!("restored {} files to {}", n, dir)),
                     None => Err("usage: warden backup restore DIR".into()),
                 },
+                (Some("restore-missing"), Ok(cfg)) => backup::restore_missing(&cfg).map(|n| println!("restored {} missing files", n)),
                 (Some("init-key"), Ok(cfg)) => backup::init_key(&cfg).map(|p| {
                     println!("key created at {}", p.display());
                     println!("Save a copy in your password manager: without it the encrypted backup can't be read.");

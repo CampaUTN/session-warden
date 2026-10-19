@@ -210,6 +210,29 @@ Without the tray (servers, cron): `claude-warden backup run`, `claude-warden bac
 - `device`: `null` = the computer's name; `""` = the root (backups made before devices existed).
 - Per-session choices live next to the config, in `sync.json`.
 
+## Development
+
+```bash
+cargo test
+```
+
+The suite never touches your real sessions, config or backup. Every location Warden uses (Claude
+Code's folder, the config, the data folder, Downloads, `~`, the `claude` binary) can be moved with
+an environment variable (see `src/paths.rs`), and the tests move them all into a temporary folder
+with fake sessions; a test fails first if any path escapes it. In *dry-OS* mode
+(`CLAUDE_WARDEN_DRY_OS`), opening a terminal, a folder, a URL, the share sheet or the clipboard is
+recorded instead of done, and the tests check what was asked for.
+
+- `src/*` unit tests, including the popup driven without a window (egui_kittest: buttons clicked by
+  label) and the terminal UI drawn into an in-memory terminal.
+- `tests/cli.rs` runs the `warden` binary end to end: listing, search, resume (with a fake
+  `claude`), send, sync, encrypted backup pushed to a local bare repo, restore.
+- `tests/mcp.rs` speaks MCP to `warden mcp` over stdio and calls every tool.
+
+Not automated: the tray icon, its menu and the global shortcut need a real desktop session.
+
+Releases: `scripts/release.sh patch|minor|major`, then push the tag.
+
 ## License
 
 MIT

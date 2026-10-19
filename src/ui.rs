@@ -65,7 +65,7 @@ pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>, window: bool) -> Res
         .map_err(|e| e.to_string())
 }
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(PartialEq, Clone, Copy, Debug)]
 enum Tab {
     Sessions,
     Backup,
@@ -334,7 +334,7 @@ impl Popup {
             let (session, redact) = (st.session.clone(), st.redact);
             // The file has to outlive the popup (Slack or the mail app read it later), so it goes to Downloads.
             let dest = dest.unwrap_or_else(|| {
-                unique(&dirs::download_dir().unwrap_or_else(crate::paths::home).join(share::file_name(&session)))
+                unique(&crate::paths::downloads().join(share::file_name(&session)))
             });
             self.after_export = Some((then, dest.clone(), session.title.clone()));
             let path = dest.clone();
@@ -865,13 +865,9 @@ impl Popup {
             }),
             Then::Share => {
                 use raw_window_handle::HasWindowHandle;
-                match frame.window_handle() {
-                    Ok(handle) => {
-                        self.sharing_since = Some(Instant::now());
-                        os_share::share(handle.as_raw(), &path, &title).map(|_| format!("{} Pick where to send it.", saved))
-                    }
-                    Err(e) => Err(e.to_string()),
-                }
+                let handle = frame.window_handle().ok().map(|h| h.as_raw());
+                self.sharing_since = Some(Instant::now());
+                os_share::share(handle, &path, &title).map(|_| format!("{} Pick where to send it.", saved))
             }
         };
         if outcome.is_err() {
@@ -1052,5 +1048,355 @@ trait AlwaysOnTopIf {
 impl AlwaysOnTopIf for egui::ViewportBuilder {
     fn with_always_on_top_if(self, on: bool) -> Self {
         if on { self.with_always_on_top() } else { self }
+    }
+}
+
+// ---- tests ----------------------------------------------------------------------------
+// The popup driven without a window: buttons are clicked by their label, and every effect is
+// checked inside the test sandbox (see testing.rs). Terminals, file managers, the browser, the
+// share sheet and the clipboard are never really opened: dry-OS mode records the requests.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{self, fixtures};
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    use egui_kittest::Harness;
+    use std::fs;
+    use std::time::Duration;
+
+    fn open(import: Option<PathBuf>, window: bool) -> Harness<'static, Popup> {
+        testing::assert_isolated();
+        let mut h = Harness::builder().with_size(egui::vec2(WIDTH, HEIGHT)).build_eframe(move |_| Popup::new(import, window));
+        settle(&mut h, |p| p.refreshing.is_none());
+        h
+    }
+
+    /// Steps the UI until `done` holds (background threads deliver between frames).
+    fn settle(h: &mut Harness<'static, Popup>, done: impl Fn(&Popup) -> bool) {
+        for _ in 0..500 {
+            h.step();
+            if done(h.state()) {
+                h.run_steps(2);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the popup didn't get there in time");
+    }
+
+    /// Clicks the first clickable widget with this label (rows show plain labels with the same text).
+    fn click(h: &mut Harness<'static, Popup>, label: &str) {
+        {
+            let node = h
+                .get_all_by_label(label)
+                .find(|n| n.role() != Role::Label)
+                .unwrap_or_else(|| panic!("no button labelled {:?}", label));
+            node.click();
+        }
+        h.run_steps(3);
+    }
+
+    fn has(h: &Harness<'static, Popup>, text: &str) -> bool {
+        h.query_by_label_contains(text).is_some()
+    }
+
+    fn row_of(p: &Popup, id: &str) -> usize {
+        p.shown.iter().position(|&i| p.all[i].id == id).expect("session listed")
+    }
+
+    /// Steps a few frames and says whether any of them asked to close the window.
+    fn closes(h: &mut Harness<'static, Popup>) -> bool {
+        (0..4).any(|_| {
+            h.step();
+            h.output()
+                .viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .map_or(false, |v| v.commands.iter().any(|c| matches!(c, ViewportCommand::Close)))
+        })
+    }
+
+    #[test]
+    fn lists_every_session_newest_first_without_empty_ones() {
+        let _g = testing::lock();
+        let h = open(None, false);
+        let ids: Vec<&str> = h.state().shown.iter().map(|&i| h.state().all[i].id.as_str()).collect();
+        assert_eq!(ids.len(), fixtures::LISTED, "{:?}", ids);
+        assert_eq!(ids[0], fixtures::DEPLOY);
+        assert!(!ids.contains(&fixtures::EMPTY));
+        assert!(has(&h, &format!("{} sessions", fixtures::LISTED)));
+        assert!(has(&h, "Grafana dashboards"), "custom titles are shown");
+    }
+
+    #[test]
+    fn search_box_and_origin_filter() {
+        let _g = testing::lock();
+        let mut h = open(None, false);
+        h.get_all_by_role(Role::TextInput).next().expect("the search box").type_text("latency");
+        h.run_steps(3);
+        assert_eq!(h.state().shown.len(), 1);
+        assert_eq!(h.state().current().unwrap().id, fixtures::GRAFANA);
+        assert!(has(&h, "1 of 4 sessions"));
+
+        h.state_mut().query.clear();
+        h.state_mut().refilter(None);
+        // The origin combo has no label of its own, only its value ("All").
+        h.get_all_by_role(Role::ComboBox).next().expect("the origin combo").click();
+        h.run_steps(3);
+        let option = h.get_all_by_label("VS Code").find(|n| n.role() != Role::Label).map(|n| n.click());
+        assert!(option.is_some(), "the combo lists VS Code");
+        h.run_steps(3);
+        let p = h.state();
+        assert_eq!(p.shown.len(), 1);
+        assert_eq!(p.current().unwrap().id, fixtures::PARSER);
+    }
+
+    #[test]
+    fn enter_and_double_click_paths_resume_in_a_terminal() {
+        let _g = testing::lock();
+        testing::clear_os_actions();
+        let mut h = open(None, false);
+        h.press_key(egui::Key::Enter);
+        let closed = closes(&mut h);
+        let fx = &testing::sandbox().fixture;
+        assert_eq!(testing::os_actions(), vec![format!("resume\t{}\t{}", fx.alpha.display(), fixtures::DEPLOY)]);
+        assert!(closed, "resuming closes the popup");
+    }
+
+    #[test]
+    fn arrow_keys_move_the_selection() {
+        let _g = testing::lock();
+        let mut h = open(None, false);
+        h.press_key(egui::Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(h.state().selected, 1);
+        h.press_key(egui::Key::ArrowUp);
+        h.run_steps(2);
+        assert_eq!(h.state().selected, 0);
+    }
+
+    #[test]
+    fn every_context_menu_action() {
+        let _g = testing::lock();
+        testing::clear_os_actions();
+        let mut h = open(None, false);
+        let fx = &testing::sandbox().fixture;
+        let deploy = row_of(h.state(), fixtures::DEPLOY);
+        let gone = row_of(h.state(), fixtures::GONE);
+        let ctx = h.ctx.clone();
+
+        h.state_mut().apply(&ctx, Action::CopyResume, deploy);
+        assert_eq!(h.state().status.as_deref(), Some("Copied the resume command"));
+        h.state_mut().apply(&ctx, Action::CopyId, deploy);
+        assert_eq!(h.state().status.as_deref(), Some("Copied the session ID"));
+        h.state_mut().apply(&ctx, Action::OpenFolder, deploy);
+        h.state_mut().apply(&ctx, Action::Reveal, deploy);
+        let transcript = h.state().all[h.state().shown[deploy]].path.clone();
+        assert_eq!(
+            testing::os_actions(),
+            vec![format!("folder\t{}", fx.alpha.display()), format!("reveal\t{}", transcript)]
+        );
+
+        // A session whose folder was deleted can't be resumed, and says so.
+        h.state_mut().apply(&ctx, Action::Resume, gone);
+        assert!(h.state().status.as_deref().unwrap_or("").contains("no longer exists"));
+        h.state_mut().apply(&ctx, Action::OpenFolder, gone);
+        assert!(h.state().status.as_deref().unwrap_or("").contains("no longer exists"));
+    }
+
+    #[test]
+    fn sync_checkbox_excludes_and_includes() {
+        let _g = testing::lock();
+        let mut h = open(None, false);
+        h.get_all_by_role(Role::CheckBox).next().expect("a Sync checkbox per row").click();
+        h.run_steps(3);
+        assert!(SyncList::load().exclude.contains(fixtures::DEPLOY), "unticking excludes the session");
+        assert!(h.state().status.as_deref().unwrap_or("").contains("Excluded"));
+        h.get_all_by_role(Role::CheckBox).next().unwrap().click();
+        h.run_steps(3);
+        let sync = SyncList::load();
+        assert!(sync.include.is_empty() && sync.exclude.is_empty(), "back to the default leaves no exception");
+    }
+
+    #[test]
+    fn send_to_redacts_secrets_and_hands_the_file_to_the_os() {
+        let _g = testing::lock();
+        testing::clear_os_actions();
+        let mut h = open(None, false);
+        let ctx = h.ctx.clone();
+        let deploy = row_of(h.state(), fixtures::DEPLOY);
+        h.state_mut().apply(&ctx, Action::Send, deploy);
+        settle(&mut h, |p| p.send.as_ref().map_or(false, |s| s.scan.is_some()));
+        assert!(has(&h, "Send session"));
+        assert!(has(&h, "Found 1 things that look like secrets"));
+
+        for (button, action) in [("Show in folder", "reveal"), ("Copy file", "copy"), ("Share…", "share")] {
+            if (button == "Share…" && !crate::os_share::SHARE_SUPPORTED) || (button == "Copy file" && !crate::os_share::COPY_SUPPORTED) {
+                continue;
+            }
+            testing::clear_os_actions();
+            click(&mut h, button);
+            settle(&mut h, |p| p.job.is_none() && p.after_export.is_none());
+            let actions = testing::os_actions();
+            assert_eq!(actions.len(), 1, "{}: {:?}", button, actions);
+            let (kind, file) = actions[0].split_once('\t').unwrap();
+            assert_eq!(kind, action);
+            assert!(Path::new(file).starts_with(crate::paths::downloads()), "saved to Downloads: {}", file);
+            let bundle = share::read(Path::new(file)).unwrap();
+            assert_eq!(bundle.manifest.redacted, 1, "the token is redacted by default");
+        }
+
+        // Unticking redaction keeps the secret.
+        click(&mut h, "Replace them with [REDACTED]");
+        assert!(!h.state().send.as_ref().unwrap().redact);
+        testing::clear_os_actions();
+        click(&mut h, "Show in folder");
+        settle(&mut h, |p| p.job.is_none() && p.after_export.is_none());
+        let file = testing::os_actions()[0].split_once('\t').unwrap().1.to_string();
+        assert_eq!(share::read(Path::new(&file)).unwrap().manifest.redacted, 0);
+
+        click(&mut h, "Cancel");
+        assert!(h.state().send.is_none());
+    }
+
+    #[test]
+    fn opening_a_shared_file_imports_it_and_resumes() {
+        let _g = testing::lock();
+        testing::clear_os_actions();
+        let fx = &testing::sandbox().fixture;
+        let all = sessions::load();
+        let grafana = sessions::find(&all, fixtures::GRAFANA).unwrap();
+        let file = crate::paths::downloads().join("grafana-for-import.warden");
+        share::export(&grafana, &file, true).unwrap();
+
+        // The recipient doesn't have it yet: move the original away for the duration of the test.
+        let original = PathBuf::from(&grafana.path);
+        let aside = original.with_extension("aside");
+        fs::rename(&original, &aside).unwrap();
+        let restore = || {
+            let _ = fs::rename(&aside, &original);
+        };
+
+        let mut h = open(Some(file.clone()), true);
+        assert!(!h.state().flyout, "opened from a file it's a normal window");
+        assert!(has(&h, "Shared session") && has(&h, "Grafana dashboards"));
+        assert_eq!(h.state().import.as_ref().unwrap().cwd, fx.alpha.to_string_lossy(), "suggests the original folder when it exists");
+        h.state_mut().import.as_mut().unwrap().cwd = fx.beta.to_string_lossy().to_string();
+        h.run_steps(2);
+        click(&mut h, "Import and resume");
+        settle(&mut h, |p| p.import.is_none());
+        h.run_steps(3);
+
+        let imported = sessions::find(&sessions::load(), fixtures::GRAFANA);
+        let actions = testing::os_actions();
+        // Clean up before asserting, so a failure doesn't leave the sandbox changed.
+        if let Ok(s) = &imported {
+            let _ = fs::remove_file(&s.path);
+        }
+        restore();
+        let imported = imported.expect("the session is on this computer now");
+        assert_eq!(imported.cwd.as_deref(), Some(fx.beta.to_string_lossy().as_ref()), "its folder points at the recipient's");
+        assert_eq!(actions, vec![format!("resume\t{}\t{}", fx.beta.display(), fixtures::GRAFANA)]);
+    }
+
+    #[test]
+    fn import_warns_when_the_session_already_exists_and_cancel_closes_the_window() {
+        let _g = testing::lock();
+        let all = sessions::load();
+        let deploy = sessions::find(&all, fixtures::DEPLOY).unwrap();
+        let file = crate::paths::downloads().join("deploy-again.warden");
+        share::export(&deploy, &file, true).unwrap();
+        let mut h = open(Some(file), true);
+        assert!(has(&h, "You already have this session"));
+        h.get_all_by_label("Cancel").find(|n| n.role() != Role::Label).unwrap().click();
+        assert!(closes(&mut h), "a window opened just for the file closes on cancel");
+        assert!(h.state().import.is_none());
+    }
+
+    #[test]
+    fn dropping_a_warden_file_opens_the_import_screen() {
+        let _g = testing::lock();
+        let all = sessions::load();
+        let file = crate::paths::downloads().join("dropped.warden");
+        share::export(&sessions::find(&all, fixtures::PARSER).unwrap(), &file, true).unwrap();
+        let mut h = open(None, false);
+        h.input_mut().dropped_files.push(egui::DroppedFile { path: Some(file), ..Default::default() });
+        h.run_steps(3);
+        assert!(h.state().import.is_some());
+        assert!(has(&h, "Shared session"));
+    }
+
+    #[test]
+    fn backup_tab_settings_key_back_up_and_restore() {
+        let _g = testing::lock();
+        let root = &testing::sandbox().root;
+        let vault = root.join("vault-ui");
+        let _ = fs::remove_dir_all(&vault);
+        let mut h = open(None, false);
+        click(&mut h, "Backup");
+        assert_eq!(h.state().tab, Tab::Backup);
+        assert!(has(&h, "Backup is off"));
+        assert!(h.get_by_label("Back up now").is_disabled(), "disabled while the backup is off");
+
+        click(&mut h, "On, every");
+        click(&mut h, "Folder");
+        click(&mut h, "This computer's name"); // untick: use the name below
+        {
+            let p = h.state_mut();
+            p.draft.target = vault.to_string_lossy().to_string();
+            p.draft.key_file = root.join("ui.key").to_string_lossy().to_string();
+            p.device_text = "test-device".into();
+        }
+        h.run_steps(2);
+        click(&mut h, "Generate key");
+        assert!(root.join("ui.key").is_file(), "the key is created where the config says");
+        click(&mut h, "Save");
+        let saved = Config::load().unwrap().backup;
+        assert!(saved.enabled && !saved.is_git() && saved.device.as_deref() == Some("test-device"));
+
+        click(&mut h, "Back up now");
+        settle(&mut h, |p| p.job.is_none());
+        assert!(matches!(&h.state().job_result, Some(Ok(_))), "{:?}", h.state().job_result);
+        assert!(vault.join("encrypted").join("index").is_file());
+
+        // A session Claude Code deleted comes back with "Restore missing sessions".
+        let parser = sessions::find(&sessions::load(), fixtures::PARSER).unwrap();
+        let original = fs::read(&parser.path).unwrap();
+        let modified = fs::metadata(&parser.path).unwrap().modified().unwrap();
+        fs::remove_file(&parser.path).unwrap();
+        click(&mut h, "Restore missing sessions");
+        settle(&mut h, |p| p.job.is_none());
+        let back = fs::read(&parser.path);
+        // Leave the sandbox as it was for the other tests.
+        let _ = fs::write(&parser.path, &original);
+        // …with its date too: the list is sorted by it.
+        let _ = fs::File::options().write(true).open(&parser.path).and_then(|f| f.set_modified(modified));
+        let _ = fs::remove_file(crate::paths::config_file());
+        assert_eq!(back.ok().as_deref(), Some(&original[..]), "restored byte for byte");
+    }
+
+    #[test]
+    fn about_tab_shows_version_and_opens_links() {
+        let _g = testing::lock();
+        testing::clear_os_actions();
+        let mut h = open(None, false);
+        click(&mut h, "About");
+        assert!(has(&h, &format!("Version {}", about::VERSION)));
+        assert!(has(&h, about::AUTHOR));
+        click(&mut h, "GitHub");
+        let donate = h.get_all_by_label_contains("Buy me a").find(|n| n.role() != Role::Label).map(|n| n.click());
+        assert!(donate.is_some(), "a donate button");
+        h.run_steps(3);
+        assert_eq!(testing::os_actions(), vec![format!("url\t{}", about::REPO_URL), format!("url\t{}", about::DONATE_URL)]);
+    }
+
+    #[test]
+    fn escape_closes_the_flyout() {
+        let _g = testing::lock();
+        let mut h = open(None, false);
+        assert!(h.state().flyout);
+        h.press_key(egui::Key::Escape);
+        assert!(closes(&mut h));
     }
 }

@@ -365,6 +365,19 @@ mod tests {
     }
 
     #[test]
+    fn find_by_prefix_and_ambiguity() {
+        let mut a = parse_fixture("find-a");
+        a.id = "abc111".into();
+        let mut b = a.clone();
+        b.id = "abc222".into();
+        let all = [a, b];
+        assert_eq!(find(&all, "abc1").unwrap().id, "abc111");
+        assert_eq!(find(&all, "abc222").unwrap().id, "abc222");
+        assert!(find(&all, "abc").err().unwrap().contains("2 sessions start with abc"));
+        assert!(find(&all, "zzz").is_err());
+    }
+
+    #[test]
     fn project_names_worktrees() {
         let mut s = parse_fixture("project");
         s.cwd = Some(r"C:\code\repo\.claude\worktrees\brave-x".into());

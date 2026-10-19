@@ -142,8 +142,18 @@ pub fn run_with(cfg: &BackupConfig, sync: &SyncList) -> Result<String, String> {
                 for i in 0..count {
                     let part = &data[(i * CHUNK).min(data.len())..((i + 1) * CHUNK).min(data.len())];
                     let h = hex(&Sha256::digest(part));
-                    // Unchanged chunk: left alone, so nothing gets uploaded for it.
-                    if old.get(i) != Some(&h) {
+                    // Unchanged chunk: left alone, so nothing gets uploaded for it. Without local
+                    // state (a reinstall, another computer, a deleted data folder) the chunk already
+                    // in the backup is the reference: re-encrypting it would give new bytes (a fresh
+                    // nonce) and re-upload everything.
+                    let unchanged = match old.get(i) {
+                        Some(known) => *known == h,
+                        None => fs::read(dir.join(chunk_name(i)))
+                            .ok()
+                            .and_then(|sealed| open(k, &sealed, &format!("{}/{}", name, i)).ok())
+                            .map_or(false, |plain| plain == part),
+                    };
+                    if !unchanged {
                         write_file(&dir.join(chunk_name(i)), &seal(k, part, &format!("{}/{}", name, i))?)?;
                         bytes += part.len() as u64;
                         wrote = true;
@@ -586,8 +596,6 @@ mod tests {
     }
 
     fn fixture(name: &str, destination: &str, device: &str) -> Fixture {
-        // Keep the local state of test runs out of the user's real data folder.
-        std::env::set_var("CLAUDE_WARDEN_DATA_DIR", std::env::temp_dir().join(format!("cw-data-{}", std::process::id())));
         let base = std::env::temp_dir().join(format!("cw-backup-{}-{}", std::process::id(), name));
         let _ = fs::remove_dir_all(&base);
         let src = base.join("src");
@@ -641,6 +649,10 @@ mod tests {
         assert_eq!(chunks.len(), 1, "{}", touched);
         assert!(chunks[0].ends_with("000002"));
         assert!(!repo.join(".state.json").exists(), "local state must stay out of the backup");
+
+        // Losing the local state (reinstall, new computer) must not re-upload everything.
+        let _ = fs::remove_file(state_base(&repo).with_extension("json"));
+        assert!(run_with(&f.cfg, &none).unwrap().starts_with("no changes"), "the vault itself is the reference");
 
         let out = f.base.join("out");
         assert_eq!(restore(&f.cfg, &out).unwrap(), 2);

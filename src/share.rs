@@ -70,9 +70,10 @@ fn patterns() -> &'static [(Regex, &'static str)] {
             (r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", "[REDACTED JWT]"),
             // user:password@host in connection strings: keep the user and host.
             (r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:\s/@\x22\\]+:)[^@\s\x22\\]{3,}(@)", "${1}[REDACTED]${2}"),
-            // password=..., "token": "...", API_KEY: ...
+            // password=..., "token": "...", API_KEY: ... The value can't start with "[": an earlier
+            // rule may have redacted it already, and it would count twice.
             (
-                r#"(?i)((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token)(?:\\"|")?\s*[:=]\s*(?:\\"|")?)[^\s"\\,;]{6,}"#,
+                r#"(?i)((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token)(?:\\"|")?\s*[:=]\s*(?:\\"|")?)[^\s"\\,;\[][^\s"\\,;]{5,}"#,
                 "${1}[REDACTED]",
             ),
         ]
@@ -396,6 +397,12 @@ mod tests {
         }
         assert!(out.contains("postgres://app:[REDACTED]@db"));
         serde_json::from_str::<Value>(&out).expect("still valid JSON");
+    }
+
+    #[test]
+    fn a_secret_caught_by_two_rules_counts_once() {
+        let (out, n) = redact("export GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        assert_eq!((out.as_str(), n), ("export GITHUB_TOKEN=[REDACTED]", 1));
     }
 
     #[test]

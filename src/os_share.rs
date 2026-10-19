@@ -10,11 +10,17 @@ pub const SHARE_SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
 pub const COPY_SUPPORTED: bool = cfg!(any(windows, target_os = "macos"));
 
 /// `window`: the native handle of the window the sheet belongs to (HWND or NSView).
-pub fn share(window: raw_window_handle::RawWindowHandle, file: &Path, title: &str) -> Result<(), String> {
-    imp::share(window, file, title)
+pub fn share(window: Option<raw_window_handle::RawWindowHandle>, file: &Path, title: &str) -> Result<(), String> {
+    if crate::paths::dry_os("share", &file.to_string_lossy()) {
+        return Ok(());
+    }
+    imp::share(window.ok_or("no window to share from")?, file, title)
 }
 
 pub fn copy_file(file: &Path) -> Result<(), String> {
+    if crate::paths::dry_os("copy", &file.to_string_lossy()) {
+        return Ok(());
+    }
     imp::copy_file(file)
 }
 

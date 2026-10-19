@@ -59,6 +59,8 @@ struct App {
     job: Option<(&'static str, Receiver<Result<String, String>>)>,
     quit: bool,
     resume: Option<Session>,
+    /// Where `s` (send) saves the file: the folder the terminal is in.
+    send_dir: std::path::PathBuf,
 }
 
 impl App {
@@ -80,6 +82,7 @@ impl App {
             job: None,
             quit: false,
             resume: None,
+            send_dir: std::env::current_dir().unwrap_or_else(|_| crate::paths::home()),
         };
         app.set(sessions::load_cached());
         app
@@ -289,8 +292,7 @@ impl App {
             KeyCode::Enter if v.scan.is_some() && self.job.is_none() => {
                 let (session, redact) = (v.session.clone(), v.redact);
                 // A terminal user expects the file where they are.
-                let dir = std::env::current_dir().unwrap_or_else(|_| crate::paths::home());
-                let dest = unique(&dir.join(share::file_name(&session)));
+                let dest = unique(&self.send_dir.join(share::file_name(&session)));
                 self.start_job("Saving", move || {
                     let m = share::export(&session, &dest, redact)?;
                     Ok(format!("Saved {} ({} secrets redacted)", dest.display(), m.redacted))
@@ -445,4 +447,157 @@ fn unique(path: &std::path::Path) -> std::path::PathBuf {
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let ext = path.extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     (2..).map(|n| path.with_file_name(format!("{}-{}.{}", stem, n, ext))).find(|p| !p.exists()).expect("some free name")
+}
+
+// ---- tests ----------------------------------------------------------------------------
+// Keys go straight to the app and the screen is drawn into an in-memory terminal; everything
+// happens inside the test sandbox (testing.rs).
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{self, fixtures};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn app() -> App {
+        testing::assert_isolated();
+        let mut app = App::new();
+        app.send_dir = testing::sandbox().root.join("tui-send");
+        wait(&mut app, |a| a.refreshing.is_none());
+        app
+    }
+
+    fn wait(app: &mut App, done: impl Fn(&App) -> bool) {
+        for _ in 0..500 {
+            app.poll_background();
+            if done(app) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the TUI didn't get there in time");
+    }
+
+    fn key(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn typed(app: &mut App, text: &str) {
+        for c in text.chars() {
+            key(app, KeyCode::Char(c));
+        }
+    }
+
+    fn screen(app: &mut App) -> String {
+        let mut term = Terminal::new(TestBackend::new(140, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer().clone();
+        (0..buf.area.height)
+            .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn draws_the_list_with_titles_and_keys() {
+        let _g = testing::lock();
+        let mut a = app();
+        let s = screen(&mut a);
+        assert!(s.contains("Claude Warden") && s.contains(&format!("{} sessions", fixtures::LISTED)), "{}", s);
+        assert!(s.contains("Grafana dashboards") && s.contains("set up the deploy pipeline"));
+        assert!(s.contains("Enter resume"));
+    }
+
+    #[test]
+    fn search_filters_and_escape_clears() {
+        let _g = testing::lock();
+        let mut a = app();
+        key(&mut a, KeyCode::Char('/'));
+        typed(&mut a, "parser");
+        assert_eq!(a.shown.len(), 1);
+        assert_eq!(a.current().unwrap().id, fixtures::PARSER);
+        key(&mut a, KeyCode::Enter); // keep the filter, back to the list
+        assert!(matches!(a.mode, Mode::List) && a.query == "parser");
+        key(&mut a, KeyCode::Esc); // clears it
+        assert_eq!(a.shown.len(), fixtures::LISTED);
+    }
+
+    #[test]
+    fn moves_with_arrows_and_vim_keys() {
+        let _g = testing::lock();
+        let mut a = app();
+        key(&mut a, KeyCode::Char('j'));
+        key(&mut a, KeyCode::Down);
+        assert_eq!(a.table.selected(), Some(2));
+        key(&mut a, KeyCode::Char('k'));
+        assert_eq!(a.table.selected(), Some(1));
+        key(&mut a, KeyCode::Char('G'));
+        assert_eq!(a.table.selected(), Some(fixtures::LISTED - 1));
+        key(&mut a, KeyCode::Char('g'));
+        assert_eq!(a.table.selected(), Some(0));
+    }
+
+    #[test]
+    fn x_toggles_the_backup_of_a_session() {
+        let _g = testing::lock();
+        let mut a = app();
+        key(&mut a, KeyCode::Char('x'));
+        assert!(SyncList::load().exclude.contains(fixtures::DEPLOY));
+        assert!(screen(&mut a).contains("Excluded from backup"));
+        key(&mut a, KeyCode::Char('x'));
+        assert!(SyncList::load().exclude.is_empty());
+    }
+
+    #[test]
+    fn s_saves_a_redacted_warden_file_where_you_are() {
+        let _g = testing::lock();
+        let mut a = app();
+        key(&mut a, KeyCode::Char('s'));
+        wait(&mut a, |a| matches!(&a.mode, Mode::Send(v) if v.scan.is_some()));
+        assert!(screen(&mut a).contains("1 things look like secrets"));
+        key(&mut a, KeyCode::Enter);
+        wait(&mut a, |a| a.job.is_none());
+        let saved: Vec<_> = std::fs::read_dir(&a.send_dir).unwrap().flatten().map(|e| e.path()).collect();
+        assert_eq!(saved.len(), 1, "{:?}", saved);
+        assert_eq!(share::read(&saved[0]).unwrap().manifest.redacted, 1);
+        let _ = std::fs::remove_dir_all(&a.send_dir);
+    }
+
+    #[test]
+    fn b_shows_the_backup_and_esc_goes_back() {
+        let _g = testing::lock();
+        let mut a = app();
+        key(&mut a, KeyCode::Char('b'));
+        assert!(matches!(a.mode, Mode::Backup));
+        assert!(screen(&mut a).contains("Backup     off"));
+        key(&mut a, KeyCode::Char('n')); // off: nothing to run
+        assert!(a.job.is_none());
+        key(&mut a, KeyCode::Esc);
+        assert!(matches!(a.mode, Mode::List));
+    }
+
+    #[test]
+    fn enter_quits_to_resume_and_q_just_quits() {
+        let _g = testing::lock();
+        let mut a = app();
+        key(&mut a, KeyCode::Enter);
+        assert!(a.quit && a.resume.as_ref().map(|s| s.id.as_str()) == Some(fixtures::DEPLOY));
+        let mut a = app();
+        key(&mut a, KeyCode::Char('q'));
+        assert!(a.quit && a.resume.is_none());
+    }
+
+    #[test]
+    fn resuming_runs_claude_in_the_session_folder() {
+        let _g = testing::lock();
+        let sb = testing::sandbox();
+        let _ = std::fs::remove_file(&sb.claude_log);
+        let s = sessions::find(&sessions::load(), fixtures::DEPLOY).unwrap();
+        terminal::resume_here(&s).unwrap();
+        let log = std::fs::read_to_string(&sb.claude_log).unwrap();
+        let (args, cwd) = log.trim().split_once('|').unwrap();
+        assert_eq!(args.trim(), format!("--resume {}", fixtures::DEPLOY));
+        assert_eq!(std::path::Path::new(cwd.trim()), sb.fixture.alpha);
+    }
 }

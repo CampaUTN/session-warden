@@ -11,6 +11,8 @@ pub mod cli;
 mod config;
 mod icon;
 mod mcp;
+#[cfg(test)]
+mod testing;
 mod os_share;
 mod paths;
 mod sessions;
