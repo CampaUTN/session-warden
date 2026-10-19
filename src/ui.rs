@@ -11,6 +11,7 @@ use crate::sessions::{date, when};
 use eframe::egui::{self, Align, Key, Label, Layout, RichText, Sense, TextEdit, ViewportCommand};
 use egui_extras::{Column, TableBuilder};
 
+use crate::about;
 use crate::backup;
 use crate::os_share;
 use crate::share::{self, Bundle};
@@ -68,6 +69,7 @@ pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>, window: bool) -> Res
 enum Tab {
     Sessions,
     Backup,
+    About,
 }
 
 enum Action {
@@ -145,6 +147,8 @@ struct Popup {
     resume_after_import: Option<Session>,
     /// Tray flyout (closes when it loses focus) or a normal window (opened from a file).
     flyout: bool,
+    /// The logo for the About tab, uploaded to the GPU the first time it's shown.
+    logo: Option<egui::TextureHandle>,
     /// The exported file and what to do with it, once the export job finishes.
     after_export: Option<(Then, PathBuf, String)>,
     /// The share sheet has focus: don't close until the popup gets it back.
@@ -190,6 +194,7 @@ impl Popup {
             after_export: None,
             sharing_since: None,
             flyout: !window,
+            logo: None,
         };
         // Last known index first, so the list shows up instantly; the refresh replaces it.
         p.set_sessions(sessions::load_cached());
@@ -640,6 +645,61 @@ impl Popup {
         }
     }
 
+    fn about_tab(&mut self, ctx: &egui::Context) {
+        let logo = self.logo.get_or_insert_with(|| {
+            let (rgba, w, h) = crate::icon::window();
+            let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
+        });
+        let logo = egui::Image::new((logo.id(), egui::vec2(96.0, 96.0)));
+        let mut open: Option<&'static str> = None;
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add(logo);
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        ui.add_space(14.0);
+                        ui.heading(about::NAME);
+                        ui.label(RichText::new(format!("Version {}  ·  {}", about::VERSION, about::COMMIT)).weak());
+                        ui.label(RichText::new(format!("by {}  ·  {} license", about::AUTHOR, about::LICENSE)).weak());
+                    });
+                });
+                ui.add_space(12.0);
+                ui.label(about::SUMMARY);
+                ui.add_space(10.0);
+                egui::Grid::new("features").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
+                    for (name, what) in about::FEATURES {
+                        ui.label(RichText::new(*name).strong());
+                        ui.label(*what);
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.button("GitHub").on_hover_text(about::REPO_URL).clicked() {
+                        open = Some(about::REPO_URL);
+                    }
+                    // "Buy me a coffee", except what keeps this running is tokens.
+                    let mut donate = egui::text::LayoutJob::default();
+                    let font = egui::TextFormat { font_id: egui::TextStyle::Button.resolve(ui.style()), color: ui.visuals().text_color(), ..Default::default() };
+                    donate.append("Buy me a ", 0.0, font.clone());
+                    donate.append("coffee", 0.0, egui::TextFormat { strikethrough: egui::Stroke::new(1.5_f32, ui.visuals().text_color()), ..font.clone() });
+                    donate.append(" token", 0.0, font);
+                    if ui.button(donate).on_hover_text(about::DONATE_URL).clicked() {
+                        open = Some(about::DONATE_URL);
+                    }
+                });
+                ui.add_space(14.0);
+                ui.label(RichText::new(about::DISCLAIMER).small().weak());
+            });
+        });
+        if let Some(url) = open {
+            self.status = terminal::open_url(url).err();
+        }
+    }
+
     fn backup_tab(&mut self, ctx: &egui::Context) {
         let saved = self.config.backup.clone();
         let saved = &saved;
@@ -928,6 +988,7 @@ impl eframe::App for Popup {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Sessions, "Sessions");
                 ui.selectable_value(&mut self.tab, Tab::Backup, "Backup");
+                ui.selectable_value(&mut self.tab, Tab::About, "About");
                 if ui.button("Import…").on_hover_text("Open a .warden file someone sent you (or drop it here)").clicked() {
                     let picked = rfd::FileDialog::new().add_filter("Claude Warden session", &[share::EXTENSION]).pick_file();
                     self.ignore_blur_until = Some(Instant::now() + Duration::from_millis(1500));
@@ -966,6 +1027,7 @@ impl eframe::App for Popup {
         match self.tab {
             Tab::Sessions => self.sessions_tab(ctx, enter),
             Tab::Backup => self.backup_tab(ctx),
+            Tab::About => self.about_tab(ctx),
         }
     }
 }

@@ -4,6 +4,7 @@
 //!   claude-warden  tray icon and popup (a windowed app: no console on Windows)
 //!   warden         command line and terminal UI
 
+mod about;
 mod assoc;
 mod backup;
 pub mod cli;

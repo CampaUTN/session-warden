@@ -147,7 +147,7 @@ pub fn main(default: Default) -> ExitCode {
             Ok(())
         }
         Some("-V" | "--version" | "version") => {
-            println!("claude-warden {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", crate::about::version_line());
             Ok(())
         }
         Some(other) => Err(format!("unknown command: {}\n\n{}", other, USAGE)),

@@ -150,6 +150,23 @@ fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
     Err("No terminal found. Set \"terminal\" in the config, e.g. \"kitty --directory {cwd} sh -c '{cmd}'\"".into())
 }
 
+/// Opens a web page in the default browser.
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!("not a web address: {}", url));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // `start` is a cmd builtin; the empty title keeps it from eating the URL.
+        return spawn(Command::new("cmd").arg("/c").raw_arg(format!("start \"\" \"{}\"", url)));
+    }
+    #[cfg(target_os = "macos")]
+    return spawn(Command::new("open").arg(url));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return spawn(Command::new("xdg-open").arg(url));
+}
+
 /// Opens a folder in the file manager.
 pub fn open_folder(dir: &str) -> Result<(), String> {
     if !Path::new(dir).is_dir() {
