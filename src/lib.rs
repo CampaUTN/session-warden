@@ -9,6 +9,7 @@ mod backup;
 pub mod cli;
 mod config;
 mod icon;
+mod mcp;
 mod paths;
 mod sessions;
 mod share;

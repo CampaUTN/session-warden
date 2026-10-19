@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use crate::config::{Config, SyncList};
 use crate::sessions::{self, Session};
-use crate::{backup, paths, share, terminal, tray, tui, ui};
+use crate::{backup, mcp, paths, share, terminal, tray, tui, ui};
 
 /// What to do with no arguments.
 pub enum Default {
@@ -28,6 +28,7 @@ USAGE:
   warden backup restore DIR      rebuild every backed-up file in DIR
   warden backup init-key         generate the key for encrypted mode
   warden paths                   where the config, cache and log live
+  warden mcp                     MCP server for Claude Code: claude mcp add --scope user warden -- warden mcp
 
   claude-warden                  tray icon and popup (and the hourly backup, if enabled)
   claude-warden open             just the popup
@@ -50,6 +51,7 @@ pub fn main(default: Default) -> ExitCode {
             Default::Tui => ls(None, false, true),
         },
         Some("tray") => tray::run(),
+        Some("mcp") => mcp::run(),
         Some("tui") => tui::run(),
         Some("open") => {
             let at = (arg(1) == Some("--at"))

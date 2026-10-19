@@ -81,6 +81,30 @@ in the config to use another one.
   to a key in your desktop settings.
 - **macOS:** the icon lives in the menu bar and the popup opens below it.
 
+## From inside Claude Code (MCP)
+
+`warden mcp` is an MCP server, so a session can use Warden itself. Install it once for every project:
+
+```bash
+claude mcp add --scope user warden -- warden mcp
+```
+
+Then ask things like *"find the session where we set up Grafana and tell me what we decided"*,
+*"send this session to a teammate"* (with a Slack or mail connector, Claude can attach the file
+too), *"don't back up this session"* or *"back up now"*.
+
+| Tool | Does |
+|------|------|
+| `search_sessions` | searches every session on this computer |
+| `read_session` | reads another session's conversation: the parts matching a query, or the latest |
+| `current_session` | which session this is |
+| `share_session` | exports a session as a `.warden` file, secrets redacted |
+| `set_sync` | includes or excludes a session from the backup |
+| `backup_now`, `backup_status`, `restore_missing` | the backup, from the chat |
+
+The current session is the most recently written transcript of the folder Claude Code runs in;
+every tool says which session it picked, and all of them accept an explicit `id`.
+
 ## Sharing a session
 
 Right-click a session → **Send to…**. Warden looks for things that look like secrets (API keys,
