@@ -1,0 +1,171 @@
+//! Opening terminals and file managers on each OS.
+
+use std::path::Path;
+use std::process::Command;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+use crate::paths::which;
+use crate::sessions::Session;
+
+pub fn resume_command(s: &Session) -> String {
+    format!("claude --resume {}", s.id)
+}
+
+/// The command to paste in any terminal: cd into the folder, then resume.
+pub fn resume_line(s: &Session) -> String {
+    match &s.cwd {
+        Some(cwd) => format!("cd \"{}\" && {}", cwd, resume_command(s)),
+        None => resume_command(s),
+    }
+}
+
+/// Opens a terminal in the session's folder running `claude --resume <id>`.
+pub fn resume(s: &Session, template: Option<&str>) -> Result<(), String> {
+    let cwd = s.cwd.as_deref().filter(|c| Path::new(c).is_dir()).ok_or_else(|| {
+        // claude --resume looks the session up by folder; if it was deleted (e.g. a worktree), there's nowhere to open it.
+        format!("The folder no longer exists: {}", s.cwd.as_deref().unwrap_or("?"))
+    })?;
+    let cmd = resume_command(s);
+
+    if let Some(t) = template.filter(|t| !t.trim().is_empty()) {
+        let line = t.replace("{cwd}", cwd).replace("{cmd}", &cmd);
+        return spawn(shell(&line).current_dir(cwd));
+    }
+    open_terminal(cwd, &cmd)
+}
+
+#[cfg(windows)]
+fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let wt = dirs::data_local_dir().map(|d| d.join(r"Microsoft\WindowsApps\wt.exe"));
+    if let Some(wt) = wt.filter(|p| p.is_file()) {
+        return spawn(Command::new(wt).args(["-d", cwd, "cmd", "/k"]).raw_arg(cmd));
+    }
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    spawn(Command::new("cmd").arg("/k").raw_arg(cmd).current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE))
+}
+
+#[cfg(target_os = "macos")]
+fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
+    let line = format!("cd {} && {}", sh_quote(cwd), cmd);
+    // AppleScript string literal. For iTerm or others, set "terminal" in the config.
+    let escaped = line.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{}\"\nend tell", escaped);
+    spawn(Command::new("osascript").arg("-e").arg(script))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
+    let script = format!("{}; exec \"${{SHELL:-sh}}\"", cmd);
+    // (binary, args before the command)
+    let mut candidates: Vec<(String, Vec<&str>)> = Vec::new();
+    if let Ok(t) = std::env::var("TERMINAL") {
+        candidates.push((t, vec!["-e"]));
+    }
+    for (bin, args) in [
+        ("x-terminal-emulator", vec!["-e"]),
+        ("gnome-terminal", vec!["--"]),
+        ("konsole", vec!["-e"]),
+        ("xfce4-terminal", vec!["-x"]),
+        ("kitty", vec![]),
+        ("alacritty", vec!["-e"]),
+        ("wezterm", vec!["start", "--"]),
+        ("foot", vec![]),
+        ("ptyxis", vec!["--"]),
+        ("tilix", vec!["-e"]),
+        ("xterm", vec!["-e"]),
+    ] {
+        candidates.push((bin.to_string(), args));
+    }
+    for (bin, args) in candidates {
+        if which(&bin).is_some() {
+            return spawn(Command::new(&bin).args(&args).args(["sh", "-c", &script]).current_dir(cwd));
+        }
+    }
+    Err("No terminal found. Set \"terminal\" in the config, e.g. \"kitty --directory {cwd} sh -c '{cmd}'\"".into())
+}
+
+/// Opens a folder in the file manager.
+pub fn open_folder(dir: &str) -> Result<(), String> {
+    if !Path::new(dir).is_dir() {
+        return Err(format!("The folder no longer exists: {}", dir));
+    }
+    #[cfg(windows)]
+    return spawn(Command::new("explorer").arg(dir));
+    #[cfg(target_os = "macos")]
+    return spawn(Command::new("open").arg(dir));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return spawn(Command::new("xdg-open").arg(dir));
+}
+
+/// Opens a file with its default app (the config, in a text editor).
+pub fn open_file(file: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    return spawn(Command::new("notepad").arg(file));
+    #[cfg(target_os = "macos")]
+    return spawn(Command::new("open").arg("-t").arg(file));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return spawn(Command::new("xdg-open").arg(file));
+}
+
+/// Shows a file selected in the file manager.
+pub fn reveal(file: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer wants /select,"path" unquoted as a whole.
+        return spawn(Command::new("explorer").raw_arg(format!("/select,\"{}\"", file)));
+    }
+    #[cfg(target_os = "macos")]
+    return spawn(Command::new("open").arg("-R").arg(file));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        // Nautilus, Dolphin, Nemo... implement this D-Bus interface; others just get the folder.
+        if which("dbus-send").is_some() {
+            let ok = Command::new("dbus-send")
+                .args([
+                    "--session",
+                    "--print-reply",
+                    "--dest=org.freedesktop.FileManager1",
+                    "--type=method_call",
+                    "/org/freedesktop/FileManager1",
+                    "org.freedesktop.FileManager1.ShowItems",
+                ])
+                .arg(format!("array:string:file://{}", file))
+                .arg("string:")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if ok {
+                return Ok(());
+            }
+        }
+        let parent = Path::new(file).parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        open_folder(&parent)
+    }
+}
+
+fn shell(line: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd");
+        c.arg("/c").raw_arg(line);
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = Command::new("sh");
+        c.args(["-c", line]);
+        c
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn spawn(cmd: &mut Command) -> Result<(), String> {
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Couldn't start {:?}: {}", cmd.get_program(), e))
+}
