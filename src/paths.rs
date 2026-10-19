@@ -53,7 +53,6 @@ pub fn quiet(program: &str) -> Command {
 }
 
 /// Finds an executable on PATH.
-#[cfg(all(unix, not(target_os = "macos")))]
 pub fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file())

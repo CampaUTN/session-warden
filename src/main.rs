@@ -20,6 +20,7 @@ USAGE:
   claude-warden backup run           back up what's new, commit and push
   claude-warden backup restore DIR   rebuild the original files in DIR
   claude-warden backup init-key      generate the key for encrypted mode
+  claude-warden resume ID            open a terminal resuming that session (ID prefix is enough)
   claude-warden dump FILE            write the session index as TSV
   claude-warden paths                show where the config, cache and log live
 ";
@@ -72,6 +73,19 @@ fn main() -> ExitCode {
                 std::fs::write(file, out).map_err(|e| e.to_string())
             }
             None => Err("usage: claude-warden dump FILE".into()),
+        },
+        Some("resume") => match arg(1) {
+            Some(id) => {
+                let all = sessions::load();
+                match all.iter().find(|s| s.id.starts_with(id)) {
+                    Some(s) => {
+                        let terminal = config::Config::load().ok().and_then(|c| c.terminal);
+                        terminal::resume(s, terminal.as_deref())
+                    }
+                    None => Err(format!("no session starts with {}", id)),
+                }
+            }
+            None => Err("usage: claude-warden resume ID".into()),
         },
         Some("paths") => {
             println!("config:   {}", paths::config_file().display());

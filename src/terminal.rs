@@ -3,20 +3,48 @@
 use std::path::Path;
 use std::process::Command;
 
-#[cfg(all(unix, not(target_os = "macos")))]
-use crate::paths::which;
+use crate::paths::{self, which};
 use crate::sessions::Session;
-
-pub fn resume_command(s: &Session) -> String {
-    format!("claude --resume {}", s.id)
-}
 
 /// The command to paste in any terminal: cd into the folder, then resume.
 pub fn resume_line(s: &Session) -> String {
+    let cmd = format!("claude --resume {}", s.id);
     match &s.cwd {
-        Some(cwd) => format!("cd \"{}\" && {}", cwd, resume_command(s)),
-        None => resume_command(s),
+        Some(cwd) => format!("cd \"{}\" && {}", cwd, cmd),
+        None => cmd,
     }
+}
+
+/// How to invoke Claude Code. The native installer puts it in ~/.local/bin, which isn't always
+/// on PATH (the desktop app and the IDE extensions ship their own copy), so plain `claude`
+/// can fail in a fresh terminal.
+fn claude_bin() -> String {
+    let on_path = if cfg!(windows) { ["claude.exe", "claude.cmd"].iter().any(|n| which(n).is_some()) } else { which("claude").is_some() };
+    if on_path {
+        return "claude".into();
+    }
+    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let home = paths::home();
+    [
+        home.join(".local").join("bin").join(exe),
+        home.join(".claude").join("local").join(exe),
+        Path::new("/opt/homebrew/bin/claude").to_path_buf(),
+        Path::new("/usr/local/bin/claude").to_path_buf(),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .map(|p| quote(&p.to_string_lossy()))
+    .unwrap_or_else(|| "claude".into())
+}
+
+#[cfg(windows)]
+fn quote(path: &str) -> String {
+    format!("\"{}\"", path)
+}
+
+#[cfg(not(windows))]
+fn quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 /// Opens a terminal in the session's folder running `claude --resume <id>`.
@@ -25,7 +53,7 @@ pub fn resume(s: &Session, template: Option<&str>) -> Result<(), String> {
         // claude --resume looks the session up by folder; if it was deleted (e.g. a worktree), there's nowhere to open it.
         format!("The folder no longer exists: {}", s.cwd.as_deref().unwrap_or("?"))
     })?;
-    let cmd = resume_command(s);
+    let cmd = format!("{} --resume {}", claude_bin(), s.id);
 
     if let Some(t) = template.filter(|t| !t.trim().is_empty()) {
         let line = t.replace("{cwd}", cwd).replace("{cmd}", &cmd);
@@ -39,10 +67,11 @@ fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let wt = dirs::data_local_dir().map(|d| d.join(r"Microsoft\WindowsApps\wt.exe"));
     if let Some(wt) = wt.filter(|p| p.is_file()) {
-        return spawn(Command::new(wt).args(["-d", cwd, "cmd", "/k"]).raw_arg(cmd));
+        return spawn(Command::new(wt).args(["-d", cwd, "cmd", "/k"]).raw_arg(format!("\"{}\"", cmd)));
     }
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    spawn(Command::new("cmd").arg("/k").raw_arg(cmd).current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE))
+    // cmd /k "<line>": cmd strips the outer quotes, so a quoted program path inside survives.
+    spawn(Command::new("cmd").arg("/k").raw_arg(format!("\"{}\"", cmd)).current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE))
 }
 
 #[cfg(target_os = "macos")]
