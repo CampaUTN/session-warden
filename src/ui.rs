@@ -12,6 +12,7 @@ use eframe::egui::{self, Align, Key, Label, Layout, RichText, Sense, TextEdit, V
 use egui_extras::{Column, TableBuilder};
 
 use crate::backup;
+use crate::os_share;
 use crate::share::{self, Bundle};
 use crate::config::{BackupConfig, Config, SyncList};
 use crate::sessions::{self, Session};
@@ -78,6 +79,17 @@ enum Action {
     Send,
 }
 
+/// What to do with the `.warden` file once it's written.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    /// Open the OS share sheet (Mail, Teams, AirDrop, Slack…).
+    Share,
+    /// Put the file on the clipboard, to paste into a chat or an email.
+    Copy,
+    /// Show it selected in the file manager.
+    Reveal,
+}
+
 /// "Send to…": exporting one session as a `.warden` file.
 struct SendState {
     session: Session,
@@ -131,6 +143,10 @@ struct Popup {
     resume_after_import: Option<Session>,
     /// Tray flyout (closes when it loses focus) or a normal window (opened from a file).
     flyout: bool,
+    /// The exported file and what to do with it, once the export job finishes.
+    after_export: Option<(Then, PathBuf, String)>,
+    /// The share sheet has focus: don't close until the popup gets it back.
+    sharing_since: Option<Instant>,
 }
 
 impl Popup {
@@ -169,6 +185,8 @@ impl Popup {
             send: None,
             import: None,
             resume_after_import: None,
+            after_export: None,
+            sharing_since: None,
             flyout: import.is_none(),
         };
         // Last known index first, so the list shows up instantly; the refresh replaces it.
@@ -206,7 +224,7 @@ impl Popup {
         let busy = self.job.is_some();
         let result = self.job_result.clone();
         let mut close = false;
-        let mut save: Option<Option<PathBuf>> = None; // Some(None) = to Downloads
+        let mut save: Option<(Then, Option<PathBuf>)> = None; // None path = to Downloads
         let mut used_dialog = false;
         let Some(st) = &mut self.send else { return };
         if let Some(rx) = &st.scan_rx {
@@ -254,8 +272,24 @@ impl Popup {
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 let ready = st.scan.is_some() && !busy;
-                if ui.add_enabled(ready, egui::Button::new("Save to Downloads and show it")).clicked() {
-                    save = Some(None);
+                if os_share::SHARE_SUPPORTED
+                    && ui
+                        .add_enabled(ready, egui::Button::new(RichText::new("Share…").strong()))
+                        .on_hover_text("The system share sheet: Mail, Outlook, Teams, AirDrop, Slack…")
+                        .clicked()
+                {
+                    save = Some((Then::Share, None));
+                }
+                if os_share::COPY_SUPPORTED
+                    && ui
+                        .add_enabled(ready, egui::Button::new("Copy file"))
+                        .on_hover_text("Then paste it in a Slack DM or an email")
+                        .clicked()
+                {
+                    save = Some((Then::Copy, None));
+                }
+                if ui.add_enabled(ready, egui::Button::new("Show in folder")).clicked() {
+                    save = Some((Then::Reveal, None));
                 }
                 if ui.add_enabled(ready, egui::Button::new("Save as…")).clicked() {
                     used_dialog = true;
@@ -264,7 +298,7 @@ impl Popup {
                         .add_filter("Claude Warden session", &[share::EXTENSION])
                         .save_file();
                     if let Some(p) = picked {
-                        save = Some(Some(p));
+                        save = Some((Then::Reveal, Some(p)));
                     }
                 }
                 if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
@@ -288,20 +322,19 @@ impl Popup {
         if used_dialog {
             self.after_dialog(ctx);
         }
-        if let Some(dest) = save {
+        if let Some((then, dest)) = save {
             let st = self.send.as_ref().expect("send screen is open");
             let (session, redact) = (st.session.clone(), st.redact);
+            // The file has to outlive the popup (Slack or the mail app read it later), so it goes to Downloads.
             let dest = dest.unwrap_or_else(|| {
                 unique(&dirs::download_dir().unwrap_or_else(crate::paths::home).join(share::file_name(&session)))
             });
-            // Explorer/Finder takes focus when it shows the file; keep the popup open for the message.
-            self.ignore_blur_until = Some(Instant::now() + Duration::from_secs(3));
+            self.after_export = Some((then, dest.clone(), session.title.clone()));
+            let path = dest.clone();
             self.start_job("Saving", move || {
-                let m = share::export(&session, &dest, redact)?;
-                // Show it selected, ready to drag into a chat.
-                let _ = terminal::reveal(&dest.to_string_lossy());
+                let m = share::export(&session, &path, redact)?;
                 let note = if m.redacted > 0 { format!(" ({} secrets redacted)", m.redacted) } else { String::new() };
-                Ok(format!("Saved {}{}. Drag it into the chat.", dest.display(), note))
+                Ok(format!("Saved {}{}.", path.display(), note))
             });
         }
         if close {
@@ -755,6 +788,36 @@ impl Popup {
         });
     }
 
+    /// Hands the exported file to the OS. Runs on the UI thread: the share sheet needs the window.
+    fn finish_export(&mut self, frame: &eframe::Frame, saved: String) {
+        let Some((then, path, title)) = self.after_export.take() else { return };
+        let outcome = match then {
+            Then::Reveal => {
+                // The file manager takes focus; keep the popup open long enough to read the message.
+                self.ignore_blur_until = Some(Instant::now() + Duration::from_secs(3));
+                terminal::reveal(&path.to_string_lossy()).map(|_| format!("{} Drag it into the chat.", saved))
+            }
+            Then::Copy => os_share::copy_file(&path).map(|_| {
+                let paste = if cfg!(target_os = "macos") { "Cmd+V" } else { "Ctrl+V" };
+                format!("Copied. Paste it with {} in a Slack DM or an email.", paste)
+            }),
+            Then::Share => {
+                use raw_window_handle::HasWindowHandle;
+                match frame.window_handle() {
+                    Ok(handle) => {
+                        self.sharing_since = Some(Instant::now());
+                        os_share::share(handle.as_raw(), &path, &title).map(|_| format!("{} Pick where to send it.", saved))
+                    }
+                    Err(e) => Err(e.to_string()),
+                }
+            }
+        };
+        if outcome.is_err() {
+            self.sharing_since = None;
+        }
+        self.job_result = Some(outcome.map_err(|e| format!("{} ({}). The file is at {}", e, saved, path.display())));
+    }
+
     fn save_backup_settings(&mut self) -> Result<String, String> {
         let url = self.remote_text.trim();
         if self.draft.is_git() && !url.is_empty() && backup::remote(&self.draft).as_deref() != Some(url) {
@@ -769,7 +832,7 @@ impl Popup {
 }
 
 impl eframe::App for Popup {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(rx) = &self.refreshing {
             match rx.try_recv() {
                 Ok(fresh) => {
@@ -782,11 +845,18 @@ impl eframe::App for Popup {
         if let Some(job) = &self.job {
             match job.rx.try_recv() {
                 Ok(result) => {
-                    if let Ok(line) = &result {
-                        backup::log(line);
-                    }
-                    self.job_result = Some(result);
                     self.job = None;
+                    match result {
+                        Ok(line) if self.after_export.is_some() => self.finish_export(frame, line),
+                        Ok(line) => {
+                            backup::log(&line);
+                            self.job_result = Some(Ok(line));
+                        }
+                        Err(e) => {
+                            self.after_export = None;
+                            self.job_result = Some(Err(e));
+                        }
+                    }
                 }
                 Err(_) => ctx.request_repaint_after(Duration::from_millis(200)),
             }
@@ -796,9 +866,16 @@ impl eframe::App for Popup {
         if self.frames == 2 {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
-        let blur_ignored = self.job.is_some() || self.ignore_blur_until.map_or(false, |t| Instant::now() < t);
+        let blur_ignored =
+            self.job.is_some() || self.sharing_since.is_some() || self.ignore_blur_until.map_or(false, |t| Instant::now() < t);
         match ctx.input(|i| i.viewport().focused) {
-            Some(true) => self.had_focus = true,
+            Some(true) => {
+                self.had_focus = true;
+                // Back from the share sheet: clicking elsewhere closes the popup again.
+                if self.sharing_since.map_or(false, |t| t.elapsed() > Duration::from_millis(800)) {
+                    self.sharing_since = None;
+                }
+            }
             // Clicking anywhere else closes it, like a native flyout.
             Some(false) if self.flyout && self.had_focus && !blur_ignored => ctx.send_viewport_cmd(ViewportCommand::Close),
             _ => {}

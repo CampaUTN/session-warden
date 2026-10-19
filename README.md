@@ -108,8 +108,14 @@ every tool says which session it picked, and all of them accept an explicit `id`
 ## Sharing a session
 
 Right-click a session → **Send to…**. Warden looks for things that look like secrets (API keys,
-tokens, passwords, private keys) and replaces them with `[REDACTED]` unless you untick it. Then
-**Save to Downloads and show it** leaves the file selected, ready to drag into a Slack DM or an email.
+tokens, passwords, private keys) and replaces them with `[REDACTED]` unless you untick it. Then:
+
+- **Share…** opens the system share sheet (Windows: Mail, Outlook, Teams, nearby devices; macOS:
+  Mail, Messages, AirDrop, Slack). Warden doesn't integrate with any of them; the OS does.
+- **Copy file** puts the file on the clipboard: paste it with Ctrl+V (Cmd+V) in a Slack DM or an email.
+- **Show in folder** leaves it selected in the file manager, to drag anywhere.
+
+The file is saved in Downloads either way. Linux has no share sheet, so there it's *Show in folder*.
 
 The other person double-clicks the `.warden` file (or drops it on the popup, or uses **Import…**),
 picks the folder to continue in (Warden suggests their copy of the same project) and chooses

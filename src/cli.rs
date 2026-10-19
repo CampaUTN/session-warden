@@ -21,7 +21,8 @@ USAGE:
                                  list sessions, most recent first (30 unless --all)
   warden show ID                 details of a session (an ID prefix is enough everywhere)
   warden resume ID               resume a session in this terminal
-  warden send ID [FILE]          export a session as a .warden file, secrets redacted
+  warden send ID [FILE] [--copy] export a session as a .warden file, secrets redacted;
+                                 --copy also puts the file on the clipboard to paste in a chat
   warden import FILE             open a shared .warden session
   warden sync on|off ID          include or exclude a session from the backup
   warden backup status|run       show the backup state, or back up what's new now
@@ -81,7 +82,13 @@ pub fn main(default: Default) -> ExitCode {
         }),
         Some("send") => with_session(arg(1), "send ID [FILE]", |s| {
             let dest = arg(2).map(paths::expand).unwrap_or_else(|| std::path::PathBuf::from(share::file_name(&s)));
-            share::export(&s, &dest, !flag("--no-redact")).map(|m| println!("saved {} ({} secrets redacted)", dest.display(), m.redacted))
+            let m = share::export(&s, &dest, !flag("--no-redact"))?;
+            println!("saved {} ({} secrets redacted)", dest.display(), m.redacted);
+            if flag("--copy") {
+                crate::os_share::copy_file(&dest)?;
+                println!("copied: paste it in a Slack DM or an email");
+            }
+            Ok(())
         }),
         Some("sync") => match arg(1) {
             Some(state @ ("on" | "off")) => with_session(arg(2), "sync on|off ID", |s| {

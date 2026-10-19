@@ -10,6 +10,7 @@ pub mod cli;
 mod config;
 mod icon;
 mod mcp;
+mod os_share;
 mod paths;
 mod sessions;
 mod share;
