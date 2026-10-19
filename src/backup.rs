@@ -47,7 +47,7 @@ struct FileState {
     chunks: Vec<String>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct IndexEntry {
     rel: String,
     size: u64,
@@ -87,6 +87,9 @@ pub fn run(cfg: &BackupConfig) -> Result<String, String> {
     };
 
     let (mut changed, mut bytes) = (0usize, 0u64);
+    // The index is re-sealed (with a fresh nonce) only when an entry really changed; otherwise a
+    // touched-but-identical file would produce a commit every run.
+    let mut index_dirty = false;
     for f in walk(cfg) {
         let prev = state.files.get(&f.rel).cloned();
         if let Some(p) = &prev {
@@ -118,6 +121,7 @@ pub fn run(cfg: &BackupConfig) -> Result<String, String> {
                 };
                 let count = data.len().div_ceil(CHUNK).max(1);
                 let mut hashes = Vec::with_capacity(count);
+                let mut wrote = count < old.len();
                 for i in 0..count {
                     let part = &data[(i * CHUNK).min(data.len())..((i + 1) * CHUNK).min(data.len())];
                     let h = hex(&Sha256::digest(part));
@@ -125,21 +129,30 @@ pub fn run(cfg: &BackupConfig) -> Result<String, String> {
                     if old.get(i) != Some(&h) {
                         write_file(&dir.join(chunk_name(i)), &seal(k, part, &format!("{}/{}", name, i))?)?;
                         bytes += part.len() as u64;
+                        wrote = true;
                     }
                     hashes.push(h);
                 }
                 for i in count..old.len() {
                     let _ = fs::remove_file(dir.join(chunk_name(i)));
                 }
-                index.insert(name, IndexEntry { rel: f.rel.clone(), size: data.len() as u64, chunks: count });
+                let entry = IndexEntry { rel: f.rel.clone(), size: data.len() as u64, chunks: count };
+                if index.get(&name) != Some(&entry) {
+                    index.insert(name, entry);
+                    index_dirty = true;
+                    wrote = true;
+                }
                 state.files.insert(f.rel.clone(), FileState { mode: "encrypted".into(), size: f.size, mtime_ms: f.mtime_ms, chunks: hashes });
+                if !wrote {
+                    continue; // same content, only the mtime moved
+                }
             }
         }
         changed += 1;
     }
 
     if let Some(k) = &key {
-        if changed > 0 {
+        if index_dirty {
             let json = serde_json::to_vec(&index).map_err(|e| e.to_string())?;
             write_file(&repo.join("encrypted").join("index"), &seal(k, &json, "index")?)?;
         }
@@ -405,6 +418,9 @@ mod tests {
         git(&repo, &["config", "user.name", "test"]).unwrap();
 
         assert!(run(&cfg).unwrap().starts_with("1 files"));
+        assert!(run(&cfg).unwrap().starts_with("no changes"));
+        // Same content with a new mtime: no commit either.
+        fs::write(&file, fs::read(&file).unwrap()).unwrap();
         assert!(run(&cfg).unwrap().starts_with("no changes"));
 
         let mut more = fs::read(&file).unwrap();
