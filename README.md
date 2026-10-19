@@ -6,6 +6,8 @@ Keeps an eye on your Claude Code sessions, wherever you started them: the deskto
 VS Code or the terminal. Windows, macOS and Linux.
 
 - **Tray icon.** Click it, or press `Ctrl+Alt+C`, to search every session and resume one with Enter.
+- **Share.** Send a session to a teammate as a `.warden` file, with secrets redacted. They
+  double-click it and continue where you left off.
 - **Backup.** Every hour it copies your sessions, project memory, `CLAUDE.md` and skills to a git
   repo or a synced folder you own, so they're never lost. Claude Code deletes sessions after
   30 days of inactivity by default.
@@ -50,6 +52,27 @@ in the config to use another one.
   menu or with the shortcut. On Wayland, global shortcuts aren't allowed: bind `claude-warden open`
   to a key in your desktop settings.
 - **macOS:** the icon lives in the menu bar and the popup opens below it.
+
+## Sharing a session
+
+Right-click a session → **Send to…**. Warden looks for things that look like secrets (API keys,
+tokens, passwords, private keys) and replaces them with `[REDACTED]` unless you untick it. Then
+**Save to Downloads and show it** leaves the file selected, ready to drag into a Slack DM or an email.
+
+The other person double-clicks the `.warden` file (or drops it on the popup, or uses **Import…**),
+picks the folder to continue in (Warden suggests their copy of the same project) and chooses
+**Import and resume**. Claude Code finds sessions by folder, so the transcript is moved there and
+its paths are pointed at the new folder.
+
+A `.warden` file is a zip with the transcript, its subagents and a `README.txt` explaining how to
+open it without Warden. From the command line: `claude-warden send <id> [file]` and
+`claude-warden import <file>`.
+
+Double-click works on Windows and Linux (registered for your user when the tray starts). On macOS,
+drop the file on the popup or use **Import…**.
+
+The redaction catches common formats, not everything: a transcript has whatever Claude saw, so
+share it only with people who could see that.
 
 ## Backup
 

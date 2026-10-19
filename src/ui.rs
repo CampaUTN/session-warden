@@ -1,5 +1,6 @@
 //! The popup: a short-lived process the tray launches on click and that exits when it loses focus.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use eframe::egui::{self, Align, Key, Label, Layout, RichText, Sense, TextEdit, V
 use egui_extras::{Column, TableBuilder};
 
 use crate::backup;
+use crate::share::{self, Bundle};
 use crate::config::{BackupConfig, Config, SyncList};
 use crate::sessions::{self, Session};
 use crate::terminal;
@@ -17,13 +19,16 @@ pub const WIDTH: f32 = 720.0;
 pub const HEIGHT: f32 = 540.0;
 const ORIGINS: [&str; 4] = ["All", "App", "VS Code", "CLI"];
 
-pub fn run(at: Option<(f32, f32)>) -> Result<(), String> {
+/// Opens the popup; with `import`, it starts on the import screen for that `.warden` file.
+pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>) -> Result<(), String> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Claude Warden")
         .with_inner_size([WIDTH, HEIGHT])
-        .with_decorations(false)
-        .with_always_on_top()
-        .with_taskbar(false)
+        // From the tray it's a flyout; opening a shared file gets a normal window instead,
+        // which doesn't vanish when you switch to the chat it came from.
+        .with_decorations(import.is_some())
+        .with_always_on_top_if(import.is_none())
+        .with_taskbar(import.is_some())
         .with_resizable(false)
         .with_icon(Arc::new({
             let (rgba, width, height) = crate::icon::window();
@@ -48,7 +53,7 @@ pub fn run(at: Option<(f32, f32)>) -> Result<(), String> {
         Box::new(|cc| {
             // Labels are selectable by default, which shows a text cursor over every row.
             cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
-            Ok(Box::new(Popup::new()))
+            Ok(Box::new(Popup::new(import)))
         }),
     )
         .map_err(|e| e.to_string())
@@ -68,6 +73,23 @@ enum Action {
     OpenFolder,
     Reveal,
     SetSync(bool),
+    Send,
+}
+
+/// "Send to…": exporting one session as a `.warden` file.
+struct SendState {
+    session: Session,
+    /// (things that look like secrets, total size), computed on a thread.
+    scan: Option<(usize, u64)>,
+    scan_rx: Option<Receiver<(usize, u64)>>,
+    redact: bool,
+}
+
+/// Opening a `.warden` file someone sent.
+struct ImportState {
+    bundle: Bundle,
+    cwd: String,
+    existing: Option<Session>,
 }
 
 /// A backup or restore running on a thread. The popup stays open until it finishes:
@@ -101,10 +123,16 @@ struct Popup {
     remote_text: String,
     job: Option<Job>,
     job_result: Option<Result<String, String>>,
+    send: Option<SendState>,
+    import: Option<ImportState>,
+    /// After "Import and resume": the session to open on the next frame.
+    resume_after_import: Option<Session>,
+    /// Tray flyout (closes when it loses focus) or a normal window (opened from a file).
+    flyout: bool,
 }
 
 impl Popup {
-    fn new() -> Self {
+    fn new(import: Option<PathBuf>) -> Self {
         let (config, status) = match Config::load() {
             Ok(c) => (c, None),
             Err(e) => (Config::default(), Some(format!("Config error, using defaults: {}", e))),
@@ -136,10 +164,251 @@ impl Popup {
             config,
             job: None,
             job_result: None,
+            send: None,
+            import: None,
+            resume_after_import: None,
+            flyout: import.is_none(),
         };
         // Last known index first, so the list shows up instantly; the refresh replaces it.
         p.set_sessions(sessions::load_cached());
+        if let Some(path) = import {
+            p.open_import(&path);
+        }
         p
+    }
+
+    fn open_import(&mut self, path: &Path) {
+        match share::read(path) {
+            Ok(bundle) => {
+                let cwd = share::suggest_cwd(&bundle.manifest, &self.all).unwrap_or_default();
+                let existing = share::already_imported(&bundle, &self.all);
+                self.send = None;
+                self.import = Some(ImportState { bundle, cwd, existing });
+            }
+            Err(e) => self.status = Some(e),
+        }
+    }
+
+    fn open_send(&mut self, session: Session) {
+        let (tx, rx) = channel();
+        let s = session.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(share::scan(&s));
+        });
+        self.import = None;
+        self.job_result = None;
+        self.send = Some(SendState { session, scan: None, scan_rx: Some(rx), redact: true });
+    }
+
+    fn send_screen(&mut self, ctx: &egui::Context) {
+        let busy = self.job.is_some();
+        let result = self.job_result.clone();
+        let mut close = false;
+        let mut save: Option<Option<PathBuf>> = None; // Some(None) = to Downloads
+        let mut used_dialog = false;
+        let Some(st) = &mut self.send else { return };
+        if let Some(rx) = &st.scan_rx {
+            match rx.try_recv() {
+                Ok(r) => {
+                    st.scan = Some(r);
+                    st.scan_rx = None;
+                }
+                Err(_) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.add_space(8.0);
+            ui.heading("Send session");
+            ui.add_space(4.0);
+            ui.add(Label::new(RichText::new(st.session.title.as_str()).strong()).truncate());
+            ui.label(RichText::new(format!("{}  ·  {}", st.session.project(), date(st.session.mtime_ms))).weak());
+            ui.add_space(12.0);
+            match st.scan {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Looking for secrets…");
+                    });
+                }
+                Some((found, size)) => {
+                    ui.label(format!("{:.1} MB before compressing.", size as f64 / 1024.0 / 1024.0));
+                    if found > 0 {
+                        ui.label(
+                            RichText::new(format!("Found {} things that look like secrets (API keys, tokens, passwords, private keys).", found))
+                                .strong(),
+                        );
+                        ui.checkbox(&mut st.redact, "Replace them with [REDACTED]");
+                    } else {
+                        ui.label("No secrets detected.");
+                    }
+                }
+            }
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("The file has the whole conversation: code, command output and the file contents Claude saw. Send it only to people who could see that.")
+                    .small()
+                    .weak(),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                let ready = st.scan.is_some() && !busy;
+                if ui.add_enabled(ready, egui::Button::new("Save to Downloads and show it")).clicked() {
+                    save = Some(None);
+                }
+                if ui.add_enabled(ready, egui::Button::new("Save as…")).clicked() {
+                    used_dialog = true;
+                    let picked = rfd::FileDialog::new()
+                        .set_file_name(share::file_name(&st.session))
+                        .add_filter("Claude Warden session", &[share::EXTENSION])
+                        .save_file();
+                    if let Some(p) = picked {
+                        save = Some(Some(p));
+                    }
+                }
+                if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
+                    close = true;
+                }
+            });
+            if busy {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Saving…");
+                });
+            } else if let Some(r) = &result {
+                ui.add_space(8.0);
+                match r {
+                    Ok(m) => ui.label(RichText::new(m.as_str()).weak()),
+                    Err(e) => ui.label(RichText::new(format!("Error: {}", e)).strong()),
+                };
+            }
+        });
+
+        if used_dialog {
+            self.after_dialog(ctx);
+        }
+        if let Some(dest) = save {
+            let st = self.send.as_ref().expect("send screen is open");
+            let (session, redact) = (st.session.clone(), st.redact);
+            let dest = dest.unwrap_or_else(|| {
+                unique(&dirs::download_dir().unwrap_or_else(crate::paths::home).join(share::file_name(&session)))
+            });
+            // Explorer/Finder takes focus when it shows the file; keep the popup open for the message.
+            self.ignore_blur_until = Some(Instant::now() + Duration::from_secs(3));
+            self.start_job("Saving", move || {
+                let m = share::export(&session, &dest, redact)?;
+                // Show it selected, ready to drag into a chat.
+                let _ = terminal::reveal(&dest.to_string_lossy());
+                let note = if m.redacted > 0 { format!(" ({} secrets redacted)", m.redacted) } else { String::new() };
+                Ok(format!("Saved {}{}. Drag it into the chat.", dest.display(), note))
+            });
+        }
+        if close {
+            self.send = None;
+            self.job_result = None;
+        }
+    }
+
+    fn import_screen(&mut self, ctx: &egui::Context) {
+        let mut close = false;
+        let mut go: Option<bool> = None; // Some(resume?)
+        let mut used_dialog = false;
+        let error = match &self.job_result {
+            Some(Err(e)) => Some(e.clone()),
+            _ => None,
+        };
+        let Some(st) = &mut self.import else { return };
+        let m = st.bundle.manifest.clone();
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.add_space(8.0);
+            ui.heading("Shared session");
+            ui.add_space(4.0);
+            ui.add(Label::new(RichText::new(m.title.as_str()).strong()).truncate());
+            let when = chrono::DateTime::parse_from_rfc3339(&m.exported_at)
+                .map(|t| t.with_timezone(&Local).format("%Y-%m-%d %H:%M").to_string())
+                .unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "From {}  ·  {}  ·  {} messages  ·  {:.1} MB",
+                    m.exported_by,
+                    when,
+                    m.messages,
+                    st.bundle.size() as f64 / 1024.0 / 1024.0
+                ))
+                .weak(),
+            );
+            if let Some(cwd) = &m.cwd {
+                ui.add(Label::new(RichText::new(format!("Originally in {}", cwd)).small().weak()).truncate());
+            }
+            if m.redacted > 0 {
+                ui.label(RichText::new(format!("The sender redacted {} secrets.", m.redacted)).small().weak());
+            }
+            ui.add_space(14.0);
+            ui.label("Continue it in this folder:");
+            ui.horizontal(|ui| {
+                ui.add(TextEdit::singleline(&mut st.cwd).hint_text("Pick the project folder").desired_width(480.0));
+                if ui.button("Browse…").clicked() {
+                    used_dialog = true;
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        st.cwd = dir.to_string_lossy().to_string();
+                    }
+                }
+            });
+            ui.label(RichText::new("Claude Code finds sessions by folder, and runs its tools there.").small().weak());
+            if let Some(e) = &st.existing {
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("You already have this session (in {}). Importing replaces it.", e.project())).strong());
+            }
+            ui.add_space(14.0);
+            let ok = Path::new(st.cwd.trim()).is_dir();
+            ui.horizontal(|ui| {
+                if ui.add_enabled(ok, egui::Button::new("Import and resume")).clicked() {
+                    go = Some(true);
+                }
+                if ui.add_enabled(ok, egui::Button::new("Import only")).clicked() {
+                    go = Some(false);
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+            if let Some(e) = &error {
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("Error: {}", e)).strong());
+            }
+        });
+
+        if used_dialog {
+            self.after_dialog(ctx);
+        }
+        if let Some(resume) = go {
+            let st = self.import.as_ref().expect("import screen is open");
+            match share::import(&st.bundle, st.cwd.trim(), &self.all) {
+                Ok(session) => {
+                    self.import = None;
+                    self.job_result = None;
+                    self.status = Some(format!("Imported \"{}\"", session.title));
+                    // Pick up the new session in the list.
+                    let (tx, rx) = channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(sessions::load());
+                    });
+                    self.refreshing = Some(rx);
+                    self.query.clear();
+                    self.tab = Tab::Sessions;
+                    if resume {
+                        self.resume_after_import = Some(session);
+                    }
+                }
+                Err(e) => self.job_result = Some(Err(e)),
+            }
+        }
+        if close {
+            self.import = None;
+            self.job_result = None;
+            if !self.flyout {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
     }
 
     fn set_sessions(&mut self, sessions: Vec<Session>) {
@@ -192,6 +461,10 @@ impl Popup {
             }
             Action::OpenFolder => terminal::open_folder(s.cwd.as_deref().unwrap_or("")),
             Action::Reveal => terminal::reveal(&s.path),
+            Action::Send => {
+                self.open_send(s);
+                Ok(())
+            }
             Action::SetSync(on) => {
                 self.sync.set(&s.id, on, self.config.backup.default_sync);
                 match self.sync.save() {
@@ -308,6 +581,7 @@ impl Popup {
                             let toggle = if synced { "Exclude from backup" } else { "Include in backup" };
                             for (label, a) in [
                                 ("Resume in terminal", Action::Resume),
+                                ("Send to…", Action::Send),
                                 ("Copy resume command", Action::CopyResume),
                                 ("Copy session ID", Action::CopyId),
                                 ("Open project folder", Action::OpenFolder),
@@ -524,14 +798,38 @@ impl eframe::App for Popup {
         match ctx.input(|i| i.viewport().focused) {
             Some(true) => self.had_focus = true,
             // Clicking anywhere else closes it, like a native flyout.
-            Some(false) if self.had_focus && !blur_ignored => ctx.send_viewport_cmd(ViewportCommand::Close),
+            Some(false) if self.flyout && self.had_focus && !blur_ignored => ctx.send_viewport_cmd(ViewportCommand::Close),
             _ => {}
+        }
+
+        // A .warden file dropped on the window opens the import screen (on every OS).
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if let Some(p) = dropped.into_iter().find(|p| p.extension().and_then(|e| e.to_str()) == Some(share::EXTENSION)) {
+            self.open_import(&p);
+        }
+        if let Some(s) = self.resume_after_import.take() {
+            match terminal::resume(&s, self.config.terminal.as_deref()) {
+                Ok(()) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Err(e) => self.status = Some(e),
+            }
         }
 
         let (down, up, enter, esc) =
             ctx.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
         if esc && self.job.is_none() {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            if self.send.is_some() || self.import.is_some() {
+                self.send = None;
+                self.import = None;
+                self.job_result = None;
+            } else {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
+        if self.import.is_some() {
+            return self.import_screen(ctx);
+        }
+        if self.send.is_some() {
+            return self.send_screen(ctx);
         }
         if self.tab == Tab::Sessions && !self.shown.is_empty() {
             if down && self.selected + 1 < self.shown.len() {
@@ -549,6 +847,14 @@ impl eframe::App for Popup {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Sessions, "Sessions");
                 ui.selectable_value(&mut self.tab, Tab::Backup, "Backup");
+                if ui.button("Import…").on_hover_text("Open a .warden file someone sent you (or drop it here)").clicked() {
+                    let picked = rfd::FileDialog::new().add_filter("Claude Warden session", &[share::EXTENSION]).pick_file();
+                    self.ignore_blur_until = Some(Instant::now() + Duration::from_millis(1500));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    if let Some(p) = picked {
+                        self.open_import(&p);
+                    }
+                }
                 if self.tab != Tab::Sessions {
                     return;
                 }
@@ -609,5 +915,28 @@ fn when(ms: u64) -> String {
         t.format("%b %-d").to_string()
     } else {
         t.format("%Y-%m-%d").to_string()
+    }
+}
+
+/// `name.warden`, or `name-2.warden`, … if it already exists.
+fn unique(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = path.extension().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    (2..)
+        .map(|n| path.with_file_name(format!("{}-{}.{}", stem, n, ext)))
+        .find(|p| !p.exists())
+        .expect("some free name")
+}
+
+trait AlwaysOnTopIf {
+    fn with_always_on_top_if(self, on: bool) -> Self;
+}
+
+impl AlwaysOnTopIf for egui::ViewportBuilder {
+    fn with_always_on_top_if(self, on: bool) -> Self {
+        if on { self.with_always_on_top() } else { self }
     }
 }

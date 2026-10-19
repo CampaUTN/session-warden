@@ -1,11 +1,13 @@
 // No console window on Windows; CLI subcommands re-attach to the parent's console.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod assoc;
 mod backup;
 mod config;
 mod icon;
 mod paths;
 mod sessions;
+mod share;
 mod terminal;
 mod tray;
 mod ui;
@@ -17,6 +19,8 @@ const USAGE: &str = "Claude Warden — browse, resume and back up your Claude Co
 USAGE:
   claude-warden                      start the tray icon (and the hourly backup, if enabled)
   claude-warden open [--at X,Y]      open the session popup
+  claude-warden import FILE          open a shared .warden session
+  claude-warden send ID [FILE]       export a session as a .warden file (secrets redacted)
   claude-warden backup run           back up what's new, commit and push
   claude-warden backup restore DIR   rebuild the original files in DIR
   claude-warden backup init-key      generate the key for encrypted mode
@@ -29,7 +33,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str);
 
-    if arg(0).is_some() && arg(0) != Some("open") {
+    if arg(0).is_some() && !matches!(arg(0), Some("open" | "import")) {
         attach_console();
     }
 
@@ -41,8 +45,25 @@ fn main() -> ExitCode {
                 .flatten()
                 .and_then(|v| v.split_once(','))
                 .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
-            ui::run(at)
+            ui::run(at, None)
         }
+        Some("import") => match arg(1) {
+            Some(file) => ui::run(None, Some(paths::expand(file))),
+            None => Err("usage: claude-warden import FILE".into()),
+        },
+        Some("send") => match arg(1) {
+            Some(id) => {
+                let all = sessions::load();
+                match all.iter().find(|s| s.id.starts_with(id)) {
+                    Some(s) => {
+                        let dest = arg(2).map(paths::expand).unwrap_or_else(|| std::path::PathBuf::from(share::file_name(s)));
+                        share::export(s, &dest, true).map(|m| println!("saved {} ({} secrets redacted)", dest.display(), m.redacted))
+                    }
+                    None => Err(format!("no session starts with {}", id)),
+                }
+            }
+            None => Err("usage: claude-warden send ID [FILE]".into()),
+        },
         Some("backup") => {
             let cfg = config::Config::load().map(|c| c.backup);
             match (arg(1), cfg) {

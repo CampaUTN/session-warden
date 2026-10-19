@@ -56,6 +56,11 @@ pub fn run() -> Result<(), String> {
         let _ = p.send_event(UserEvent::HotKey(e));
     }));
 
+    // Double-clicking a .warden file opens it with this exe.
+    if let Err(e) = crate::assoc::register() {
+        backup::log(&format!("couldn't register .warden files: {}", e));
+    }
+
     // Warm the index so the first popup opens with fresh data.
     std::thread::spawn(|| {
         sessions::load();
