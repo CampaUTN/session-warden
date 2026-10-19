@@ -32,7 +32,7 @@ USAGE:
   warden mcp                     MCP server for Claude Code: claude mcp add --scope user warden -- warden mcp
 
   claude-warden                  tray icon and popup (and the hourly backup, if enabled)
-  claude-warden open             just the popup
+  claude-warden open [--window]  just the popup, or as a normal app window
 ";
 
 pub fn main(default: Default) -> ExitCode {
@@ -60,10 +60,10 @@ pub fn main(default: Default) -> ExitCode {
                 .flatten()
                 .and_then(|v| v.split_once(','))
                 .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)));
-            ui::run(at, None)
+            ui::run(at, None, flag("--window"))
         }
         Some("import") => match arg(1) {
-            Some(file) => ui::run(None, Some(paths::expand(file))),
+            Some(file) => ui::run(None, Some(paths::expand(file)), true),
             None => Err("usage: warden import FILE".into()),
         },
         Some("ls" | "list") => {

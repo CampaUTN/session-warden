@@ -22,17 +22,19 @@ pub const WIDTH: f32 = 720.0;
 pub const HEIGHT: f32 = 540.0;
 const ORIGINS: [&str; 4] = ["All", "App", "VS Code", "CLI"];
 
-/// Opens the popup; with `import`, it starts on the import screen for that `.warden` file.
-pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>) -> Result<(), String> {
+/// Opens the popup. `window`: a normal app window instead of the tray flyout. With `import`, it
+/// starts on the import screen for that `.warden` file (always as a window).
+pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>, window: bool) -> Result<(), String> {
+    let window = window || import.is_some();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Claude Warden")
         .with_inner_size([WIDTH, HEIGHT])
-        // From the tray it's a flyout; opening a shared file gets a normal window instead,
-        // which doesn't vanish when you switch to the chat it came from.
-        .with_decorations(import.is_some())
-        .with_always_on_top_if(import.is_none())
-        .with_taskbar(import.is_some())
-        .with_resizable(false)
+        // From the tray it's a flyout. As a window (asked for, or opening a shared file) it has a
+        // title bar and a taskbar entry, and doesn't vanish when you switch to another app.
+        .with_decorations(window)
+        .with_always_on_top_if(!window)
+        .with_taskbar(window)
+        .with_resizable(window)
         .with_icon(Arc::new({
             let (rgba, width, height) = crate::icon::window();
             egui::IconData { rgba, width, height }
@@ -56,7 +58,7 @@ pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>) -> Result<(), String
         Box::new(|cc| {
             // Labels are selectable by default, which shows a text cursor over every row.
             cc.egui_ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
-            Ok(Box::new(Popup::new(import)))
+            Ok(Box::new(Popup::new(import, window)))
         }),
     )
         .map_err(|e| e.to_string())
@@ -150,7 +152,7 @@ struct Popup {
 }
 
 impl Popup {
-    fn new(import: Option<PathBuf>) -> Self {
+    fn new(import: Option<PathBuf>, window: bool) -> Self {
         let (config, status) = match Config::load() {
             Ok(c) => (c, None),
             Err(e) => (Config::default(), Some(format!("Config error, using defaults: {}", e))),
@@ -187,7 +189,7 @@ impl Popup {
             resume_after_import: None,
             after_export: None,
             sharing_since: None,
-            flyout: import.is_none(),
+            flyout: !window,
         };
         // Last known index first, so the list shows up instantly; the refresh replaces it.
         p.set_sessions(sessions::load_cached());
