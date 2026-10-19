@@ -4,7 +4,7 @@
 //! sessions, config, backup or clipboard, nor open a terminal or a browser.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 #[path = "../tests/common/fixtures.rs"]

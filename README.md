@@ -21,8 +21,20 @@ the popup is a separate process that only exists while it's open.
 
 ## Install
 
-Download the binary for your system from [Releases](https://github.com/CampaUTN/claude-warden/releases)
-and run it. To have it start with your session, right-click the icon → **Start at login**.
+Download the archive for your system from [Releases](https://github.com/CampaUTN/claude-warden/releases),
+unpack it and run `claude-warden`. To have it start with your session, right-click the icon →
+**Start at login**.
+
+| System | Archive |
+|--------|---------|
+| Windows (Intel/AMD) | `claude-warden-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
+| Windows (ARM) | `claude-warden-vX.Y.Z-aarch64-pc-windows-msvc.zip` |
+| macOS (Apple Silicon) | `claude-warden-vX.Y.Z-aarch64-apple-darwin.tar.gz` |
+| macOS (Intel) | `claude-warden-vX.Y.Z-x86_64-apple-darwin.tar.gz` |
+| Linux (x86_64) | `claude-warden-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
+
+Each one has `claude-warden` (tray and popup) and `warden` (command line), plus `SHA256SUMS.txt`
+in the release to check the download: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
 
 - **macOS:** the binary isn't signed. The first time, right-click → Open, or run
   `xattr -d com.apple.quarantine claude-warden-*`.
@@ -231,7 +243,17 @@ recorded instead of done, and the tests check what was asked for.
 
 Not automated: the tray icon, its menu and the global shortcut need a real desktop session.
 
-Releases: `scripts/release.sh patch|minor|major`, then push the tag.
+**Branches.** Work happens on `dev`, where every push is tested on Windows, macOS and Linux.
+`main` only receives releases: open a pull request `dev` → `main`, merge it, then on `main`:
+
+```bash
+scripts/release.sh minor        # or patch / major: bumps Cargo.toml, commits, tags vX.Y.Z
+git push && git push origin vX.Y.Z
+git checkout dev && git merge main
+```
+
+The tag makes CI build every target and publish the GitHub Release with the archives and
+`SHA256SUMS.txt`. CI refuses a tag that isn't on `main` or doesn't match `Cargo.toml`.
 
 ## License
 
