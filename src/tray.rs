@@ -67,7 +67,6 @@ pub fn run() -> Result<(), String> {
     });
     start_backup_timer(proxy.clone());
 
-    let open_item = MenuItem::new("Open", true, None);
     let window_item = MenuItem::new("Open as window", true, None);
     let backup_item = MenuItem::new("Back up now", true, None);
     let status_item = MenuItem::new(if config.backup.enabled { "Backup: waiting" } else { "Backup: off" }, false, None);
@@ -87,7 +86,6 @@ pub fn run() -> Result<(), String> {
             Event::NewEvents(StartCause::Init) => {
                 let menu = Menu::new();
                 let _ = menu.append_items(&[
-                    &open_item,
                     &window_item,
                     &PredefinedMenuItem::separator(),
                     &backup_item,
@@ -144,8 +142,6 @@ pub fn run() -> Result<(), String> {
                     if let Ok(exe) = std::env::current_exe() {
                         let _ = Command::new(exe).args(["open", "--window"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
                     }
-                } else if e.id == *open_item.id() {
-                    popup.open(None);
                 } else if e.id == *backup_item.id() {
                     status_item.set_text("Backup: running…");
                     let proxy = proxy.clone();
