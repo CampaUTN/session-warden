@@ -4,12 +4,12 @@ use std::process::Command;
 // Every location below can be moved with an environment variable. The test suite moves them
 // all into a temporary folder, so it never reads or writes the real sessions, config or backup:
 //   CLAUDE_CONFIG_DIR         Claude Code's folder (sessions live in its projects/)
-//   CLAUDE_WARDEN_HOME        what `~` means in the config
-//   CLAUDE_WARDEN_CONFIG_DIR  config.json and sync.json
-//   CLAUDE_WARDEN_DATA_DIR    cache, log, backup state
-//   CLAUDE_WARDEN_DOWNLOADS   where shared .warden files are saved
-//   CLAUDE_WARDEN_CLAUDE_BIN  the claude binary used to resume
-//   CLAUDE_WARDEN_DRY_OS      set: don't open terminals, file managers, browsers, share sheets
+//   SESSION_WARDEN_HOME        what `~` means in the config
+//   SESSION_WARDEN_CONFIG_DIR  config.json and sync.json
+//   SESSION_WARDEN_DATA_DIR    cache, log, backup state
+//   SESSION_WARDEN_DOWNLOADS   where shared .warden files are saved
+//   SESSION_WARDEN_CLAUDE_BIN  the claude binary used to resume
+//   SESSION_WARDEN_DRY_OS      set: don't open terminals, file managers, browsers, share sheets
 //                             or the clipboard; record each request in data/os-actions.log
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -19,7 +19,7 @@ fn env_dir(name: &str) -> Option<PathBuf> {
 }
 
 pub fn home() -> PathBuf {
-    env_dir("CLAUDE_WARDEN_HOME").or_else(dirs::home_dir).unwrap_or_default()
+    env_dir("SESSION_WARDEN_HOME").or_else(dirs::home_dir).unwrap_or_default()
 }
 
 /// Expands a leading `~` to the home directory.
@@ -41,28 +41,28 @@ pub fn claude_projects() -> PathBuf {
     }
 }
 
-/// Windows: %APPDATA%\claude-warden · macOS: ~/Library/Application Support/claude-warden · Linux: ~/.config/claude-warden
+/// Windows: %APPDATA%\session-warden · macOS: ~/Library/Application Support/session-warden · Linux: ~/.config/session-warden
 pub fn config_file() -> PathBuf {
-    env_dir("CLAUDE_WARDEN_CONFIG_DIR")
-        .unwrap_or_else(|| dirs::config_dir().unwrap_or_else(home).join("claude-warden"))
+    env_dir("SESSION_WARDEN_CONFIG_DIR")
+        .unwrap_or_else(|| dirs::config_dir().unwrap_or_else(home).join("session-warden"))
         .join("config.json")
 }
 
 /// Cache, log and lock files.
 pub fn data_dir() -> PathBuf {
-    let dir = env_dir("CLAUDE_WARDEN_DATA_DIR").unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(home).join("claude-warden"));
+    let dir = env_dir("SESSION_WARDEN_DATA_DIR").unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(home).join("session-warden"));
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
 /// Where "Send to" saves files.
 pub fn downloads() -> PathBuf {
-    env_dir("CLAUDE_WARDEN_DOWNLOADS").or_else(dirs::download_dir).unwrap_or_else(home)
+    env_dir("SESSION_WARDEN_DOWNLOADS").or_else(dirs::download_dir).unwrap_or_else(home)
 }
 
 /// In dry-OS mode, records `action` instead of doing it and returns true.
 pub fn dry_os(action: &str, detail: &str) -> bool {
-    if env_dir("CLAUDE_WARDEN_DRY_OS").is_none() {
+    if env_dir("SESSION_WARDEN_DRY_OS").is_none() {
         return false;
     }
     use std::io::Write;

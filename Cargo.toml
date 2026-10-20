@@ -1,10 +1,10 @@
 [package]
-name = "claude-warden"
+name = "session-warden"
 version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Tray app to browse and resume your Claude Code sessions, plus incremental encrypted backup to a git repo you own."
-repository = "https://github.com/CampaUTN/claude-warden"
+repository = "https://github.com/CampaUTN/session-warden"
 rust-version = "1.89"
 
 [dependencies]

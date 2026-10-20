@@ -3,5 +3,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() -> std::process::ExitCode {
-    claude_warden::cli::main(claude_warden::cli::Default::Tray)
+    session_warden::cli::main(session_warden::cli::Default::Tray)
 }

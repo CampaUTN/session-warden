@@ -30,14 +30,14 @@ pub fn sandbox() -> &'static Sandbox {
         };
         let home = dir("home");
         let claude_dir = dir("home/.claude");
-        std::env::set_var("CLAUDE_WARDEN_HOME", &home);
+        std::env::set_var("SESSION_WARDEN_HOME", &home);
         std::env::set_var("CLAUDE_CONFIG_DIR", &claude_dir);
-        std::env::set_var("CLAUDE_WARDEN_CONFIG_DIR", dir("config"));
-        std::env::set_var("CLAUDE_WARDEN_DATA_DIR", dir("data"));
-        std::env::set_var("CLAUDE_WARDEN_DOWNLOADS", dir("downloads"));
-        std::env::set_var("CLAUDE_WARDEN_DRY_OS", "1");
+        std::env::set_var("SESSION_WARDEN_CONFIG_DIR", dir("config"));
+        std::env::set_var("SESSION_WARDEN_DATA_DIR", dir("data"));
+        std::env::set_var("SESSION_WARDEN_DOWNLOADS", dir("downloads"));
+        std::env::set_var("SESSION_WARDEN_DRY_OS", "1");
         let claude_log = root.join("data").join("claude-calls.log");
-        std::env::set_var("CLAUDE_WARDEN_CLAUDE_BIN", fixtures::stub_claude(&root.join("bin"), &claude_log));
+        std::env::set_var("SESSION_WARDEN_CLAUDE_BIN", fixtures::stub_claude(&root.join("bin"), &claude_log));
         let fixture = fixtures::write(&claude_dir.join("projects"), &dir("work"));
         Sandbox { root, fixture, claude_log }
     })

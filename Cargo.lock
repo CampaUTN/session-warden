@@ -832,40 +832,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "claude-warden"
-version = "0.3.0"
-dependencies = [
- "aes-gcm",
- "auto-launch",
- "base64",
- "chrono",
- "dirs 6.0.0",
- "eframe",
- "egui_extras",
- "egui_kittest",
- "gethostname",
- "global-hotkey",
- "hmac",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "png 0.17.16",
- "ratatui",
- "raw-window-handle",
- "regex",
- "rfd",
- "serde",
- "serde_json",
- "sha2",
- "tao",
- "tray-icon",
- "windows 0.58.0",
- "winit",
- "winresource",
- "zip",
-]
-
-[[package]]
 name = "clipboard-win"
 version = "5.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4071,6 +4037,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "session-warden"
+version = "0.3.0"
+dependencies = [
+ "aes-gcm",
+ "auto-launch",
+ "base64",
+ "chrono",
+ "dirs 6.0.0",
+ "eframe",
+ "egui_extras",
+ "egui_kittest",
+ "gethostname",
+ "global-hotkey",
+ "hmac",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "png 0.17.16",
+ "ratatui",
+ "raw-window-handle",
+ "regex",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tao",
+ "tray-icon",
+ "windows 0.58.0",
+ "winit",
+ "winresource",
+ "zip",
 ]
 
 [[package]]

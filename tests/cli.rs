@@ -170,7 +170,7 @@ fn excluded_sessions_stay_out_of_the_backup() {
 #[test]
 fn version_help_paths_and_unknown_commands() {
     let sb = Sandbox::new("misc");
-    assert!(sb.ok(&["--version"]).starts_with(&format!("Claude Warden {}", env!("CARGO_PKG_VERSION"))));
+    assert!(sb.ok(&["--version"]).starts_with(&format!("Session Warden {}", env!("CARGO_PKG_VERSION"))));
     assert!(sb.ok(&["help"]).contains("warden ls"));
     assert!(sb.fails(&["frobnicate"]).contains("unknown command"));
     let dump = sb.root.join("dump.tsv");

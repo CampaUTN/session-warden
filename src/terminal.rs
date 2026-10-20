@@ -20,7 +20,7 @@ pub fn resume_line(s: &Session) -> String {
 /// can fail in a fresh terminal.
 /// Path to Claude Code's binary, for running it directly (the TUI resumes in its own terminal).
 pub fn claude_path() -> std::path::PathBuf {
-    if let Some(bin) = std::env::var_os("CLAUDE_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
+    if let Some(bin) = std::env::var_os("SESSION_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
         return bin.into();
     }
     let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
@@ -58,7 +58,7 @@ pub fn resume_here(s: &Session) -> Result<i32, String> {
 }
 
 fn claude_bin() -> String {
-    if let Some(bin) = std::env::var_os("CLAUDE_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
+    if let Some(bin) = std::env::var_os("SESSION_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
         return quote(&bin.to_string_lossy());
     }
     let on_path = if cfg!(windows) { ["claude.exe", "claude.cmd"].iter().any(|n| which(n).is_some()) } else { which("claude").is_some() };

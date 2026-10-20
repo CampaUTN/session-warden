@@ -20,7 +20,7 @@ fn session(sb: &Sandbox, cwd: &std::path::Path, calls: &[(&str, Value)]) -> Vec<
     };
 
     send(json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}));
-    assert_eq!(read()["result"]["serverInfo"]["name"], "claude-warden");
+    assert_eq!(read()["result"]["serverInfo"]["name"], "session-warden");
     send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
     assert_eq!(read()["result"]["tools"].as_array().unwrap().len(), 9);

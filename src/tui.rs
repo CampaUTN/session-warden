@@ -326,7 +326,7 @@ impl App {
         } else {
             format!("{} of {}", self.shown.len(), self.all.len())
         };
-        let mut head = vec![" Claude Warden ".bold().reversed(), Span::raw("  "), count.dim()];
+        let mut head = vec![" Session Warden ".bold().reversed(), Span::raw("  "), count.dim()];
         if matches!(self.mode, Mode::Search) || !self.query.is_empty() {
             head.push(Span::raw("   /"));
             head.push(Span::raw(self.query.clone()).bold());
@@ -504,7 +504,7 @@ mod tests {
         let _g = testing::lock();
         let mut a = app();
         let s = screen(&mut a);
-        assert!(s.contains("Claude Warden") && s.contains(&format!("{} sessions", fixtures::LISTED)), "{}", s);
+        assert!(s.contains("Session Warden") && s.contains(&format!("{} sessions", fixtures::LISTED)), "{}", s);
         assert!(s.contains("Grafana dashboards") && s.contains("set up the deploy pipeline"));
         assert!(s.contains("Enter resume"));
     }

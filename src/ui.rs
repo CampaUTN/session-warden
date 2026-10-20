@@ -28,7 +28,7 @@ const ORIGINS: [&str; 4] = ["All", "App", "VS Code", "CLI"];
 pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>, window: bool) -> Result<(), String> {
     let window = window || import.is_some();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Claude Warden")
+        .with_title("Session Warden")
         .with_inner_size([WIDTH, HEIGHT])
         // From the tray it's a flyout. As a window (asked for, or opening a shared file) it has a
         // title bar and a taskbar entry, and doesn't vanish when you switch to another app.
@@ -54,7 +54,7 @@ pub fn run(at: Option<(f32, f32)>, import: Option<PathBuf>, window: bool) -> Res
         }));
     }
     eframe::run_native(
-        "Claude Warden",
+        "Session Warden",
         options,
         Box::new(|cc| {
             // Labels are selectable by default, which shows a text cursor over every row.
@@ -302,7 +302,7 @@ impl Popup {
                     used_dialog = true;
                     let picked = rfd::FileDialog::new()
                         .set_file_name(share::file_name(&st.session))
-                        .add_filter("Claude Warden session", &[share::EXTENSION])
+                        .add_filter("Session Warden session", &[share::EXTENSION])
                         .save_file();
                     if let Some(p) = picked {
                         save = Some((Then::Reveal, Some(p)));
@@ -681,15 +681,6 @@ impl Popup {
                     if ui.button("GitHub").on_hover_text(about::REPO_URL).clicked() {
                         open = Some(about::REPO_URL);
                     }
-                    // "Buy me a coffee", except what keeps this running is tokens.
-                    let mut donate = egui::text::LayoutJob::default();
-                    let font = egui::TextFormat { font_id: egui::TextStyle::Button.resolve(ui.style()), color: ui.visuals().text_color(), ..Default::default() };
-                    donate.append("Buy me a ", 0.0, font.clone());
-                    donate.append("coffee", 0.0, egui::TextFormat { strikethrough: egui::Stroke::new(1.5_f32, ui.visuals().text_color()), ..font.clone() });
-                    donate.append(" token", 0.0, font);
-                    if ui.button(donate).on_hover_text(about::DONATE_URL).clicked() {
-                        open = Some(about::DONATE_URL);
-                    }
                 });
                 ui.add_space(14.0);
                 ui.label(RichText::new(about::DISCLAIMER).small().weak());
@@ -790,7 +781,7 @@ impl Popup {
 
                     if d.is_git() {
                         ui.label("Remote");
-                        ui.add(TextEdit::singleline(&mut self.remote_text).hint_text("https://github.com/you/claude-warden-vault.git").desired_width(380.0));
+                        ui.add(TextEdit::singleline(&mut self.remote_text).hint_text("https://github.com/you/session-warden-vault.git").desired_width(380.0));
                         ui.end_row();
 
                         ui.label("gh account");
@@ -986,7 +977,7 @@ impl eframe::App for Popup {
                 ui.selectable_value(&mut self.tab, Tab::Backup, "Backup");
                 ui.selectable_value(&mut self.tab, Tab::About, "About");
                 if ui.button("Import…").on_hover_text("Open a .warden file someone sent you (or drop it here)").clicked() {
-                    let picked = rfd::FileDialog::new().add_filter("Claude Warden session", &[share::EXTENSION]).pick_file();
+                    let picked = rfd::FileDialog::new().add_filter("Session Warden session", &[share::EXTENSION]).pick_file();
                     self.ignore_blur_until = Some(Instant::now() + Duration::from_millis(1500));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                     if let Some(p) = picked {
@@ -1385,10 +1376,7 @@ mod tests {
         assert!(has(&h, &format!("Version {}", about::VERSION)));
         assert!(has(&h, about::AUTHOR));
         click(&mut h, "GitHub");
-        let donate = h.get_all_by_label_contains("Buy me a").find(|n| n.role() != Role::Label).map(|n| n.click());
-        assert!(donate.is_some(), "a donate button");
-        h.run_steps(3);
-        assert_eq!(testing::os_actions(), vec![format!("url\t{}", about::REPO_URL), format!("url\t{}", about::DONATE_URL)]);
+        assert_eq!(testing::os_actions(), vec![format!("url\t{}", about::REPO_URL)]);
     }
 
     #[test]
