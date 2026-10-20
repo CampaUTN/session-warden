@@ -3,20 +3,90 @@
 use std::path::Path;
 use std::process::Command;
 
-#[cfg(all(unix, not(target_os = "macos")))]
-use crate::paths::which;
+use crate::paths::{self, which};
 use crate::sessions::Session;
-
-pub fn resume_command(s: &Session) -> String {
-    format!("claude --resume {}", s.id)
-}
 
 /// The command to paste in any terminal: cd into the folder, then resume.
 pub fn resume_line(s: &Session) -> String {
+    let cmd = format!("claude --resume {}", s.id);
     match &s.cwd {
-        Some(cwd) => format!("cd \"{}\" && {}", cwd, resume_command(s)),
-        None => resume_command(s),
+        Some(cwd) => format!("cd \"{}\" && {}", cwd, cmd),
+        None => cmd,
     }
+}
+
+/// How to invoke Claude Code. The native installer puts it in ~/.local/bin, which isn't always
+/// on PATH (the desktop app and the IDE extensions ship their own copy), so plain `claude`
+/// can fail in a fresh terminal.
+/// Path to Claude Code's binary, for running it directly (the TUI resumes in its own terminal).
+pub fn claude_path() -> std::path::PathBuf {
+    if let Some(bin) = std::env::var_os("CLAUDE_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
+        return bin.into();
+    }
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    if let Some(p) = names.iter().find_map(|n| which(n)) {
+        return p;
+    }
+    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let home = paths::home();
+    [
+        home.join(".local").join("bin").join(exe),
+        home.join(".claude").join("local").join(exe),
+        Path::new("/opt/homebrew/bin/claude").to_path_buf(),
+        Path::new("/usr/local/bin/claude").to_path_buf(),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .unwrap_or_else(|| exe.into())
+}
+
+/// Runs `claude --resume <id>` in this terminal and waits for it.
+pub fn resume_here(s: &Session) -> Result<i32, String> {
+    let cwd = s.cwd.as_deref().filter(|c| Path::new(c).is_dir()).ok_or_else(|| {
+        format!("The folder no longer exists: {}", s.cwd.as_deref().unwrap_or("?"))
+    })?;
+    let bin = claude_path();
+    let mut cmd = if bin.extension().and_then(|e| e.to_str()) == Some("cmd") {
+        let mut c = Command::new("cmd");
+        c.arg("/c").arg(&bin);
+        c
+    } else {
+        Command::new(&bin)
+    };
+    let status = cmd.args(["--resume", &s.id]).current_dir(cwd).status().map_err(|e| format!("{}: {}", bin.display(), e))?;
+    Ok(status.code().unwrap_or(0))
+}
+
+fn claude_bin() -> String {
+    if let Some(bin) = std::env::var_os("CLAUDE_WARDEN_CLAUDE_BIN").filter(|v| !v.is_empty()) {
+        return quote(&bin.to_string_lossy());
+    }
+    let on_path = if cfg!(windows) { ["claude.exe", "claude.cmd"].iter().any(|n| which(n).is_some()) } else { which("claude").is_some() };
+    if on_path {
+        return "claude".into();
+    }
+    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
+    let home = paths::home();
+    [
+        home.join(".local").join("bin").join(exe),
+        home.join(".claude").join("local").join(exe),
+        Path::new("/opt/homebrew/bin/claude").to_path_buf(),
+        Path::new("/usr/local/bin/claude").to_path_buf(),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .map(|p| quote(&p.to_string_lossy()))
+    .unwrap_or_else(|| "claude".into())
+}
+
+#[cfg(windows)]
+fn quote(path: &str) -> String {
+    format!("\"{}\"", path)
+}
+
+#[cfg(not(windows))]
+fn quote(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
 }
 
 /// Opens a terminal in the session's folder running `claude --resume <id>`.
@@ -25,7 +95,10 @@ pub fn resume(s: &Session, template: Option<&str>) -> Result<(), String> {
         // claude --resume looks the session up by folder; if it was deleted (e.g. a worktree), there's nowhere to open it.
         format!("The folder no longer exists: {}", s.cwd.as_deref().unwrap_or("?"))
     })?;
-    let cmd = resume_command(s);
+    let cmd = format!("{} --resume {}", claude_bin(), s.id);
+    if paths::dry_os("resume", &format!("{}\t{}", cwd, s.id)) {
+        return Ok(());
+    }
 
     if let Some(t) = template.filter(|t| !t.trim().is_empty()) {
         let line = t.replace("{cwd}", cwd).replace("{cmd}", &cmd);
@@ -39,10 +112,11 @@ fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     let wt = dirs::data_local_dir().map(|d| d.join(r"Microsoft\WindowsApps\wt.exe"));
     if let Some(wt) = wt.filter(|p| p.is_file()) {
-        return spawn(Command::new(wt).args(["-d", cwd, "cmd", "/k"]).raw_arg(cmd));
+        return spawn(Command::new(wt).args(["-d", cwd, "cmd", "/k"]).raw_arg(format!("\"{}\"", cmd)));
     }
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    spawn(Command::new("cmd").arg("/k").raw_arg(cmd).current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE))
+    // cmd /k "<line>": cmd strips the outer quotes, so a quoted program path inside survives.
+    spawn(Command::new("cmd").arg("/k").raw_arg(format!("\"{}\"", cmd)).current_dir(cwd).creation_flags(CREATE_NEW_CONSOLE))
 }
 
 #[cfg(target_os = "macos")]
@@ -85,10 +159,33 @@ fn open_terminal(cwd: &str, cmd: &str) -> Result<(), String> {
     Err("No terminal found. Set \"terminal\" in the config, e.g. \"kitty --directory {cwd} sh -c '{cmd}'\"".into())
 }
 
+/// Opens a web page in the default browser.
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!("not a web address: {}", url));
+    }
+    if paths::dry_os("url", url) {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // `start` is a cmd builtin; the empty title keeps it from eating the URL.
+        return spawn(Command::new("cmd").arg("/c").raw_arg(format!("start \"\" \"{}\"", url)));
+    }
+    #[cfg(target_os = "macos")]
+    return spawn(Command::new("open").arg(url));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    return spawn(Command::new("xdg-open").arg(url));
+}
+
 /// Opens a folder in the file manager.
 pub fn open_folder(dir: &str) -> Result<(), String> {
     if !Path::new(dir).is_dir() {
         return Err(format!("The folder no longer exists: {}", dir));
+    }
+    if paths::dry_os("folder", dir) {
+        return Ok(());
     }
     #[cfg(windows)]
     return spawn(Command::new("explorer").arg(dir));
@@ -100,6 +197,9 @@ pub fn open_folder(dir: &str) -> Result<(), String> {
 
 /// Opens a file with its default app (the config, in a text editor).
 pub fn open_file(file: &str) -> Result<(), String> {
+    if paths::dry_os("file", file) {
+        return Ok(());
+    }
     #[cfg(windows)]
     return spawn(Command::new("notepad").arg(file));
     #[cfg(target_os = "macos")]
@@ -110,6 +210,9 @@ pub fn open_file(file: &str) -> Result<(), String> {
 
 /// Shows a file selected in the file manager.
 pub fn reveal(file: &str) -> Result<(), String> {
+    if paths::dry_os("reveal", file) {
+        return Ok(());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

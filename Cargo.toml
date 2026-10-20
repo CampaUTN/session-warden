@@ -19,13 +19,30 @@ auto-launch = "0.5"
 # Data
 dirs = "6"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Backup encryption
 aes-gcm = "0.10"
 hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
+gethostname = "1"
+# Terminal UI
+ratatui = "0.29"
+# Native window handle for the OS share sheet (same major as eframe)
+raw-window-handle = "0.6"
+png = "0.17"
+# Sharing sessions
+zip = { version = "2", default-features = false, features = ["deflate"] }
+regex = "1"
+rfd = "0.15"
+
+[dev-dependencies]
+# Drives the popup without a window: click buttons by label, type, read state.
+egui_kittest = { version = "0.31", features = ["eframe"] }
+
+[build-dependencies]
+winresource = "0.1"
 
 [profile.release]
 opt-level = "s"
@@ -33,3 +50,24 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+[target.'cfg(windows)'.dependencies]
+# The Windows Share panel (DataTransferManager).
+windows = { version = "0.58", features = [
+  "ApplicationModel_DataTransfer",
+  "Foundation",
+  "Foundation_Collections",
+  "Storage",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_UI_Shell",
+  "implement",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Same winit as eframe 0.31, to hide the popup's Dock icon.
+winit = "0.30"
+# The share menu and the pasteboard.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSURL", "NSGeometry"] }
+objc2-app-kit = { version = "0.3", features = ["NSSharingService", "NSView", "NSResponder", "NSPasteboard"] }

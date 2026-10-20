@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use chrono::TimeZone;
 use serde_json::Value;
 
 use crate::paths;
@@ -74,6 +75,12 @@ fn read_cache() -> Cache {
 
 /// What the cache had last time, without touching the transcripts. Instant.
 pub fn load_cached() -> Vec<Session> {
+    // The tray may be replacing the file right now; one short retry covers it.
+    let first = read_cache().sessions;
+    if !first.is_empty() || !cache_file().exists() {
+        return first;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(60));
     read_cache().sessions
 }
 
@@ -134,6 +141,19 @@ pub fn load() -> Vec<Session> {
         let _ = fs::rename(&tmp, cache_file());
     }
     sessions
+}
+
+/// A session by ID, or by an unambiguous prefix of it.
+pub fn find(all: &[Session], id: &str) -> Result<Session, String> {
+    if let Some(s) = all.iter().find(|s| s.id == id) {
+        return Ok(s.clone());
+    }
+    let matches: Vec<&Session> = all.iter().filter(|s| s.id.starts_with(id)).collect();
+    match matches.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(format!("no session starts with {}", id)),
+        many => Err(format!("{} sessions start with {}; use more characters", many.len(), id)),
+    }
 }
 
 pub fn parse(path: &Path, mtime_ms: u64, size: u64) -> Option<Session> {
@@ -296,6 +316,37 @@ fn origin_name(entry: &str) -> String {
     }
 }
 
+// ---- time ------------------------------------------------------------------
+
+fn local(ms: u64) -> Option<chrono::DateTime<chrono::Local>> {
+    chrono::Local.timestamp_millis_opt(ms as i64).single()
+}
+
+pub fn date(ms: u64) -> String {
+    local(ms).map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+}
+
+pub fn when(ms: u64) -> String {
+    let Some(t) = local(ms) else { return String::new() };
+    let now = chrono::Local::now();
+    let mins = (now - t).num_minutes();
+    if mins < 1 {
+        "just now".into()
+    } else if mins < 60 {
+        format!("{} min ago", mins)
+    } else if t.date_naive() == now.date_naive() {
+        t.format("today %H:%M").to_string()
+    } else if Some(t.date_naive()) == now.date_naive().pred_opt() {
+        t.format("yesterday %H:%M").to_string()
+    } else if (now - t).num_days() < 7 {
+        t.format("%a %H:%M").to_string()
+    } else if t.format("%Y").to_string() == now.format("%Y").to_string() {
+        t.format("%b %-d").to_string()
+    } else {
+        t.format("%Y-%m-%d").to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +362,19 @@ mod tests {
             human_text(&json!({"message": {"content": "<command-name>/card</command-name><command-args>WMS-1</command-args>"}})).as_deref(),
             Some("/card WMS-1")
         );
+    }
+
+    #[test]
+    fn find_by_prefix_and_ambiguity() {
+        let mut a = parse_fixture("find-a");
+        a.id = "abc111".into();
+        let mut b = a.clone();
+        b.id = "abc222".into();
+        let all = [a, b];
+        assert_eq!(find(&all, "abc1").unwrap().id, "abc111");
+        assert_eq!(find(&all, "abc222").unwrap().id, "abc222");
+        assert!(find(&all, "abc").err().unwrap().contains("2 sessions start with abc"));
+        assert!(find(&all, "zzz").is_err());
     }
 
     #[test]

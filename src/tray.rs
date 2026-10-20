@@ -56,17 +56,20 @@ pub fn run() -> Result<(), String> {
         let _ = p.send_event(UserEvent::HotKey(e));
     }));
 
+    // Double-clicking a .warden file opens it with this exe.
+    if let Err(e) = crate::assoc::register() {
+        backup::log(&format!("couldn't register .warden files: {}", e));
+    }
+
     // Warm the index so the first popup opens with fresh data.
     std::thread::spawn(|| {
         sessions::load();
     });
-    if config.backup.enabled {
-        start_backup_timer(config.clone(), proxy.clone());
-    }
+    start_backup_timer(proxy.clone());
 
-    let open_item = MenuItem::new("Open", true, None);
-    let backup_item = MenuItem::new("Back up now", config.backup.enabled, None);
-    let status_item = MenuItem::new(if config.backup.enabled { "Backup: waiting" } else { "Backup: off (see config)" }, false, None);
+    let window_item = MenuItem::new("Open as window", true, None);
+    let backup_item = MenuItem::new("Back up now", true, None);
+    let status_item = MenuItem::new(if config.backup.enabled { "Backup: waiting" } else { "Backup: off" }, false, None);
     let autostart = autostart();
     let autostart_item = CheckMenuItem::new("Start at login", autostart.is_some(), autostart.as_ref().map_or(false, |a| a.is_enabled().unwrap_or(false)), None);
     let config_item = MenuItem::new("Edit config…", true, None);
@@ -83,7 +86,7 @@ pub fn run() -> Result<(), String> {
             Event::NewEvents(StartCause::Init) => {
                 let menu = Menu::new();
                 let _ = menu.append_items(&[
-                    &open_item,
+                    &window_item,
                     &PredefinedMenuItem::separator(),
                     &backup_item,
                     &status_item,
@@ -93,7 +96,8 @@ pub fn run() -> Result<(), String> {
                     &PredefinedMenuItem::separator(),
                     &quit_item,
                 ]);
-                let icon = tray_icon::Icon::from_rgba(crate::icon::rgba(32), 32, 32).ok();
+                let (rgba, w, h) = crate::icon::tray();
+                let icon = tray_icon::Icon::from_rgba(rgba, w, h).ok();
                 let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Claude Warden").with_menu_on_left_click(false);
                 if let Some(icon) = icon {
                     builder = builder.with_icon(icon);
@@ -133,12 +137,17 @@ pub fn run() -> Result<(), String> {
             }
 
             Event::UserEvent(UserEvent::Menu(e)) => {
-                if e.id == *open_item.id() {
-                    popup.open(None);
+                if e.id == *window_item.id() {
+                    // A normal window lives on its own, outside the flyout's click-to-toggle.
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = Command::new(exe).args(["open", "--window"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+                    }
                 } else if e.id == *backup_item.id() {
                     status_item.set_text("Backup: running…");
-                    let (cfg, proxy) = (config.backup.clone(), proxy.clone());
+                    let proxy = proxy.clone();
                     std::thread::spawn(move || {
+                        // Read the config now: it may have been edited from the popup.
+                        let cfg = Config::load().unwrap_or_default().backup;
                         let _ = proxy.send_event(UserEvent::BackupDone(run_backup(&cfg)));
                     });
                 } else if e.id == *autostart_item.id() {
@@ -166,6 +175,9 @@ pub fn run() -> Result<(), String> {
 
 /// Runs a backup, logs it, and returns the menu status line.
 fn run_backup(cfg: &crate::config::BackupConfig) -> String {
+    if !cfg.enabled {
+        return "Backup: off".into();
+    }
     let result = backup::run(cfg);
     let line = match &result {
         Ok(summary) => summary.clone(),
@@ -179,11 +191,21 @@ fn run_backup(cfg: &crate::config::BackupConfig) -> String {
     }
 }
 
-fn start_backup_timer(config: Config, proxy: EventLoopProxy<UserEvent>) {
-    let every = Duration::from_secs(config.backup.interval_minutes.max(5) * 60);
-    std::thread::spawn(move || loop {
-        let _ = proxy.send_event(UserEvent::BackupDone(run_backup(&config.backup)));
-        std::thread::sleep(every);
+/// Checks every minute, rereading the config, so turning the backup on or changing the
+/// interval from the popup applies without restarting. Runs once right after start.
+fn start_backup_timer(proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let mut last: Option<Instant> = None;
+        loop {
+            if let Ok(cfg) = Config::load() {
+                let every = Duration::from_secs(cfg.backup.interval_minutes.max(5) * 60);
+                if cfg.backup.enabled && last.map_or(true, |t| t.elapsed() >= every) {
+                    last = Some(Instant::now());
+                    let _ = proxy.send_event(UserEvent::BackupDone(run_backup(&cfg.backup)));
+                }
+            }
+            std::thread::sleep(Duration::from_secs(60));
+        }
     });
 }
 
