@@ -6,8 +6,6 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const COMMIT: &str = env!("WARDEN_COMMIT");
 pub const AUTHOR: &str = "Rodrigo Campassi";
 pub const REPO_URL: &str = "https://github.com/CampaUTN/session-warden";
-/// GitHub Sponsors: it pays out to Argentine bank accounts and takes no fee on personal accounts.
-pub const DONATE_URL: &str = "https://github.com/sponsors/CampaUTN";
 pub const LICENSE: &str = "MIT";
 
 pub const SUMMARY: &str = "Keeps an eye on your Claude Code sessions, wherever you started them: the desktop app, \

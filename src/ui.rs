@@ -681,15 +681,6 @@ impl Popup {
                     if ui.button("GitHub").on_hover_text(about::REPO_URL).clicked() {
                         open = Some(about::REPO_URL);
                     }
-                    // "Buy me a coffee", except what keeps this running is tokens.
-                    let mut donate = egui::text::LayoutJob::default();
-                    let font = egui::TextFormat { font_id: egui::TextStyle::Button.resolve(ui.style()), color: ui.visuals().text_color(), ..Default::default() };
-                    donate.append("Buy me a ", 0.0, font.clone());
-                    donate.append("coffee", 0.0, egui::TextFormat { strikethrough: egui::Stroke::new(1.5_f32, ui.visuals().text_color()), ..font.clone() });
-                    donate.append(" token", 0.0, font);
-                    if ui.button(donate).on_hover_text(about::DONATE_URL).clicked() {
-                        open = Some(about::DONATE_URL);
-                    }
                 });
                 ui.add_space(14.0);
                 ui.label(RichText::new(about::DISCLAIMER).small().weak());
@@ -1385,10 +1376,7 @@ mod tests {
         assert!(has(&h, &format!("Version {}", about::VERSION)));
         assert!(has(&h, about::AUTHOR));
         click(&mut h, "GitHub");
-        let donate = h.get_all_by_label_contains("Buy me a").find(|n| n.role() != Role::Label).map(|n| n.click());
-        assert!(donate.is_some(), "a donate button");
-        h.run_steps(3);
-        assert_eq!(testing::os_actions(), vec![format!("url\t{}", about::REPO_URL), format!("url\t{}", about::DONATE_URL)]);
+        assert_eq!(testing::os_actions(), vec![format!("url\t{}", about::REPO_URL)]);
     }
 
     #[test]
