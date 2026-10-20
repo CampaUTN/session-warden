@@ -103,7 +103,7 @@ claude mcp add --scope user warden -- warden mcp
 
 Then ask things like *"find the session where we set up Grafana and tell me what we decided"*,
 *"send this session to a teammate"* (with a Slack or mail connector, Claude can attach the file
-too), *"don't back up this session"* or *"back up now"*.
+too), *"import this session a teammate sent me"*, *"don't back up this session"* or *"back up now"*.
 
 | Tool | Does |
 |------|------|
@@ -111,6 +111,7 @@ too), *"don't back up this session"* or *"back up now"*.
 | `read_session` | reads another session's conversation: the parts matching a query, or the latest |
 | `current_session` | which session this is |
 | `share_session` | exports a session as a `.warden` file, secrets redacted |
+| `import_session` | imports a `.warden` someone sent into the current project (or a given folder), ready to `claude --resume` |
 | `set_sync` | includes or excludes a session from the backup |
 | `backup_now`, `backup_status`, `restore_missing` | the backup, from the chat |
 

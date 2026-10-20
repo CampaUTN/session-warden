@@ -23,7 +23,7 @@ fn session(sb: &Sandbox, cwd: &std::path::Path, calls: &[(&str, Value)]) -> Vec<
     assert_eq!(read()["result"]["serverInfo"]["name"], "claude-warden");
     send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     send(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
-    assert_eq!(read()["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(read()["result"]["tools"].as_array().unwrap().len(), 9);
 
     let mut replies = Vec::new();
     for (i, (name, args)) in calls.iter().enumerate() {
@@ -87,4 +87,37 @@ fn backup_now_explains_when_the_backup_is_off() {
     let sb = Sandbox::new("mcp-off");
     let r = session(&sb, &sb.fixture.alpha, &[("backup_now", json!({}))]);
     assert!(r[0].1 && r[0].0.contains("The backup is off"));
+}
+
+#[test]
+fn import_session_puts_a_shared_file_where_claude_code_finds_it() {
+    // The sender exports a session; the recipient is another sandbox.
+    let sender = Sandbox::new("mcp-import-from");
+    let file = sender.root.join("shared.warden");
+    sender.ok(&["send", &fixtures::GRAFANA[..8], file.to_str().unwrap()]);
+
+    let recipient = Sandbox::new("mcp-import-to");
+    // The fixtures are the same on both sides: already there unless replaced.
+    let r = session(&recipient, &recipient.fixture.beta, &[("import_session", json!({"file": file.to_string_lossy()}))]);
+    assert!(r[0].1 && r[0].0.contains("already here"), "{:?}", r);
+
+    // Without it, it goes into the folder Claude Code runs in.
+    std::fs::remove_file(recipient.session_file(fixtures::GRAFANA)).unwrap();
+    let r = session(&recipient, &recipient.fixture.beta, &[("import_session", json!({"file": file.to_string_lossy()}))]);
+    assert!(!r[0].1, "{:?}", r);
+    assert!(r[0].0.contains("Grafana dashboards") && r[0].0.contains(&format!("claude --resume {}", fixtures::GRAFANA)));
+    let shown = recipient.ok(&["show", &fixtures::GRAFANA[..8]]);
+    let folder = shown.lines().find_map(|l| l.trim().strip_prefix("folder")).expect("a folder line").trim();
+    assert_eq!(std::fs::canonicalize(folder).unwrap(), std::fs::canonicalize(&recipient.fixture.beta).unwrap(), "{}", shown);
+
+    // replace: true moves it to another folder, leaving one copy.
+    let r = session(
+        &recipient,
+        &recipient.fixture.beta,
+        &[("import_session", json!({"file": file.to_string_lossy(), "folder": recipient.fixture.alpha.to_string_lossy(), "replace": true}))],
+    );
+    assert!(!r[0].1, "{:?}", r);
+    let listed = recipient.ok(&["ls", "--all"]);
+    assert_eq!(listed.matches(&fixtures::GRAFANA[..8]).count(), 1, "{}", listed);
+    assert!(recipient.ok(&["show", &fixtures::GRAFANA[..8]]).contains("alpha"));
 }

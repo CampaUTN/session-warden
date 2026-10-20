@@ -149,6 +149,19 @@ fn tools() -> Value {
             "name": "restore_missing",
             "description": "Put back this computer's backed-up sessions that no longer exist locally (Claude Code deletes old ones), so `claude --resume` finds them again. Never overwrites.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "import_session",
+            "description": "Import a .warden file someone shared, so it can be resumed here. It goes into the project folder Claude Code is running in (or `folder`): the transcript is placed where Claude Code looks for that folder's sessions and its paths point at it. Returns the command to resume it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "Path of the .warden file." },
+                    "folder": { "type": "string", "description": "Project folder to continue it in. Default: the current one." },
+                    "replace": { "type": "boolean", "description": "Replace the session if it's already on this computer. Default false." }
+                },
+                "required": ["file"]
+            }
         }
     ])
 }
@@ -248,6 +261,38 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
         "restore_missing" => {
             let cfg = Config::load()?.backup;
             backup::restore_missing(&cfg).map(|n| format!("Restored {} missing files.", n))
+        }
+        "import_session" => {
+            let file = paths::expand(&s("file").ok_or("`file` is required")?);
+            let folder = match s("folder") {
+                Some(f) => paths::expand(&f),
+                None => std::env::current_dir().map_err(|e| e.to_string())?,
+            };
+            let bundle = share::read(&file)?;
+            let known = sessions::load();
+            if let Some(existing) = share::already_imported(&bundle, &known) {
+                if !args.get("replace").and_then(Value::as_bool).unwrap_or(false) {
+                    return Err(format!(
+                        "This session is already here: \"{}\" in {}. Resume it with `claude --resume {}` there, or pass replace: true.",
+                        existing.title,
+                        existing.cwd.as_deref().unwrap_or("?"),
+                        existing.id
+                    ));
+                }
+            }
+            let m = &bundle.manifest;
+            let imported = share::import(&bundle, &folder.to_string_lossy(), &known)?;
+            Ok(format!(
+                "Imported \"{}\" (from {}, {} messages{}).\nfolder: {}\nResume it with: claude --resume {}{}",
+                imported.title,
+                m.exported_by,
+                m.messages,
+                if m.redacted > 0 { format!(", {} secrets redacted by the sender", m.redacted) } else { String::new() },
+                folder.display(),
+                imported.id,
+                // Claude Code can't switch sessions from inside one; say how.
+                "\n(Run it in a terminal in that folder, or open it from Claude Warden.)"
+            ))
         }
         _ => Err(format!("unknown tool: {}", name)),
     }
