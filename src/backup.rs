@@ -472,10 +472,20 @@ fn save_state(target: &Path, state: &State) -> Result<(), String> {
     Ok(())
 }
 
+/// One backup per destination at a time. If another one holds it (the tray's timer and "Back up
+/// now" can coincide), wait a little for it instead of failing right away.
 fn lock(target: &Path) -> Result<File, String> {
     let file = File::create(state_base(target).with_extension("lock")).map_err(|e| e.to_string())?;
-    file.try_lock().map_err(|_| "a backup is already running".to_string())?;
-    Ok(file)
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if file.try_lock().is_ok() {
+            return Ok(file);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("a backup is already running".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 // ---- git --------------------------------------------------------------------
