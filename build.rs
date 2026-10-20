@@ -16,8 +16,8 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/warden.ico");
-        res.set("FileDescription", "Claude Warden");
-        res.set("ProductName", "Claude Warden");
+        res.set("FileDescription", "Session Warden");
+        res.set("ProductName", "Session Warden");
         res.compile().expect("couldn't embed the Windows icon");
     }
 }

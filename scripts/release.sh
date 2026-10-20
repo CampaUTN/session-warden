@@ -36,7 +36,7 @@ sed -i.bak "0,/^version = \"$current\"/s//version = \"$next\"/" Cargo.toml && rm
 cargo update --workspace --quiet # writes the new version into Cargo.lock
 
 git commit --quiet -am "Release v$next"
-git tag -a "v$next" -m "Claude Warden v$next"
+git tag -a "v$next" -m "Session Warden v$next"
 echo "v$current -> v$next, committed and tagged on $branch."
 echo "Publish it with: git push && git push origin v$next"
 echo "Then bring the version bump back to dev: git checkout dev && git merge main"

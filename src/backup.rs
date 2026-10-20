@@ -344,7 +344,7 @@ pub fn key_exists(cfg: &BackupConfig) -> bool {
 fn read_key(cfg: &BackupConfig) -> Result<[u8; 32], String> {
     let path = expand(&cfg.key_file);
     let text = fs::read_to_string(&path)
-        .map_err(|_| format!("key not found at {}. Generate it with: claude-warden backup init-key", path.display()))?;
+        .map_err(|_| format!("key not found at {}. Generate it with: session-warden backup init-key", path.display()))?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(|e| format!("bad key: {}", e))?;
     bytes.try_into().map_err(|_| "the key must be 32 bytes, base64-encoded".to_string())
 }

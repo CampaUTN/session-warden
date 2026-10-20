@@ -13,7 +13,7 @@ pub enum Default {
     Tui,
 }
 
-const USAGE: &str = "Claude Warden — browse, resume, share and back up your Claude Code sessions.
+const USAGE: &str = "Session Warden — browse, resume, share and back up your Claude Code sessions.
 
 USAGE:
   warden                         terminal UI (or `ls` when output isn't a terminal)
@@ -32,11 +32,13 @@ USAGE:
   warden paths                   where the config, cache and log live
   warden mcp                     MCP server for Claude Code: claude mcp add --scope user warden -- warden mcp
 
-  claude-warden                  tray icon and popup (and the hourly backup, if enabled)
-  claude-warden open [--window]  just the popup, or as a normal app window
+  session-warden                  tray icon and popup (and the hourly backup, if enabled)
+  session-warden open [--window]  just the popup, or as a normal app window
 ";
 
 pub fn main(default: Default) -> ExitCode {
+    // Installs from before the rename keep their config and data.
+    crate::migrate::legacy();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str);
     let flag = |f: &str| args.iter().any(|a| a == f);

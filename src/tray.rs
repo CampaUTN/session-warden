@@ -71,6 +71,7 @@ pub fn run() -> Result<(), String> {
     let backup_item = MenuItem::new("Back up now", true, None);
     let status_item = MenuItem::new(if config.backup.enabled { "Backup: waiting" } else { "Backup: off" }, false, None);
     let autostart = autostart();
+    take_over_old_autostart(autostart.as_ref());
     let autostart_item = CheckMenuItem::new("Start at login", autostart.is_some(), autostart.as_ref().map_or(false, |a| a.is_enabled().unwrap_or(false)), None);
     let config_item = MenuItem::new("Edit config…", true, None);
     let quit_item = MenuItem::new("Quit", true, None);
@@ -98,7 +99,7 @@ pub fn run() -> Result<(), String> {
                 ]);
                 let (rgba, w, h) = crate::icon::tray();
                 let icon = tray_icon::Icon::from_rgba(rgba, w, h).ok();
-                let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Claude Warden").with_menu_on_left_click(false);
+                let mut builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Session Warden").with_menu_on_left_click(false);
                 if let Some(icon) = icon {
                     builder = builder.with_icon(icon);
                 }
@@ -110,7 +111,7 @@ pub fn run() -> Result<(), String> {
                 if !config.hotkey.is_empty() {
                     match (GlobalHotKeyManager::new(), config.hotkey.parse::<HotKey>()) {
                         (Ok(manager), Ok(hk)) => {
-                            // Fails on Wayland, which doesn't allow global shortcuts: bind `claude-warden open` in your desktop settings.
+                            // Fails on Wayland, which doesn't allow global shortcuts: bind `session-warden open` in your desktop settings.
                             if let Err(e) = manager.register(hk) {
                                 backup::log(&format!("hotkey {} not registered: {}", config.hotkey, e));
                             }
@@ -157,7 +158,7 @@ pub fn run() -> Result<(), String> {
                         autostart_item.set_checked(a.is_enabled().unwrap_or(false));
                     }
                 } else if e.id == *config_item.id() {
-                    // Changes apply on the next start (Quit, then open Claude Warden again).
+                    // Changes apply on the next start (Quit, then open Session Warden again).
                     let _ = crate::terminal::open_file(&Config::ensure_file().to_string_lossy());
                 } else if e.id == *quit_item.id() {
                     popup.close();
@@ -209,10 +210,26 @@ fn start_backup_timer(proxy: EventLoopProxy<UserEvent>) {
     });
 }
 
+/// Before the rename the app started at login as "Claude Warden": switch that over to this one.
+fn take_over_old_autostart(new: Option<&auto_launch::AutoLaunch>) {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let old = auto_launch::AutoLaunchBuilder::new()
+        .set_app_name("Claude Warden")
+        .set_app_path(&exe.to_string_lossy())
+        .set_use_launch_agent(true)
+        .build();
+    if let (Ok(old), Some(new)) = (old, new) {
+        if old.is_enabled().unwrap_or(false) {
+            let _ = old.disable();
+            let _ = new.enable();
+        }
+    }
+}
+
 fn autostart() -> Option<auto_launch::AutoLaunch> {
     let exe = std::env::current_exe().ok()?;
     auto_launch::AutoLaunchBuilder::new()
-        .set_app_name("Claude Warden")
+        .set_app_name("Session Warden")
         .set_app_path(&exe.to_string_lossy())
         .set_use_launch_agent(true)
         .build()

@@ -1,4 +1,4 @@
-//! Makes `.warden` files open with Claude Warden on double-click.
+//! Makes `.warden` files open with Session Warden on double-click.
 //! Per user, no admin rights. Runs every time the tray starts, so it follows the exe if it moves.
 //! macOS needs an .app bundle for this; there, import by dropping the file on the popup.
 
@@ -10,7 +10,7 @@ pub fn register() -> Result<(), String> {
     use crate::paths::quiet;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy();
-    let class = "ClaudeWarden.Session";
+    let class = "SessionWarden.Session";
     let base = r"HKCU\Software\Classes";
     let entries: [(String, String); 4] = [
         (format!(r"{}\.warden", base), class.to_string()),
@@ -30,6 +30,8 @@ pub fn register() -> Result<(), String> {
         fn SHChangeNotify(event: i32, flags: u32, item1: *const core::ffi::c_void, item2: *const core::ffi::c_void);
     }
     const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    // The file type registered before the rename to Session Warden.
+    let _ = quiet("reg").args(["delete", r"HKCU\Software\Classes\ClaudeWarden.Session", "/f"]).output();
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, 0, std::ptr::null(), std::ptr::null()) };
     Ok(())
 }
@@ -50,32 +52,32 @@ pub fn register() -> Result<(), String> {
         fs::write(&path, data).map_err(|e| format!("{}: {}", path.display(), e))
     };
     write(
-        mime.join("packages").join("claude-warden.xml"),
+        mime.join("packages").join("session-warden.xml"),
         br#"<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="application/x-claude-warden">
+  <mime-type type="application/x-session-warden">
     <comment>Claude Code session</comment>
-    <icon name="claude-warden"/>
+    <icon name="session-warden"/>
     <glob pattern="*.warden"/>
   </mime-type>
 </mime-info>
 "#,
     )?;
     write(
-        share.join("applications").join("claude-warden.desktop"),
+        share.join("applications").join("session-warden.desktop"),
         format!(
-            "[Desktop Entry]\nType=Application\nName=Claude Warden\nComment=Browse, resume and share Claude Code sessions\n\
-             Exec=\"{}\" import %f\nIcon=claude-warden\nMimeType=application/x-claude-warden;\nNoDisplay=true\n",
+            "[Desktop Entry]\nType=Application\nName=Session Warden\nComment=Browse, resume and share Claude Code sessions\n\
+             Exec=\"{}\" import %f\nIcon=session-warden\nMimeType=application/x-session-warden;\nNoDisplay=true\n",
             exe.display()
         )
         .as_bytes(),
     )?;
     let icon = include_bytes!("../assets/warden-256.png");
-    write(share.join("icons").join("hicolor").join("256x256").join("apps").join("claude-warden.png"), icon)?;
+    write(share.join("icons").join("hicolor").join("256x256").join("apps").join("session-warden.png"), icon)?;
     // Best effort: these tools may be missing on minimal systems.
     let _ = std::process::Command::new("update-mime-database").arg(&mime).output();
     let _ = std::process::Command::new("update-desktop-database").arg(share.join("applications")).output();
-    let _ = std::process::Command::new("xdg-mime").args(["default", "claude-warden.desktop", "application/x-claude-warden"]).output();
+    let _ = std::process::Command::new("xdg-mime").args(["default", "session-warden.desktop", "application/x-session-warden"]).output();
     Ok(())
 }
 

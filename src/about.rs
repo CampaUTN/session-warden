@@ -1,11 +1,11 @@
 //! What the About tab (and `warden --version`) say about the app.
 
-pub const NAME: &str = "Claude Warden";
+pub const NAME: &str = "Session Warden";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Short commit hash of the build, set by build.rs ("unknown" outside a git checkout).
 pub const COMMIT: &str = env!("WARDEN_COMMIT");
 pub const AUTHOR: &str = "Rodrigo Campassi";
-pub const REPO_URL: &str = "https://github.com/CampaUTN/claude-warden";
+pub const REPO_URL: &str = "https://github.com/CampaUTN/session-warden";
 /// GitHub Sponsors: it pays out to Argentine bank accounts and takes no fee on personal accounts.
 pub const DONATE_URL: &str = "https://github.com/sponsors/CampaUTN";
 pub const LICENSE: &str = "MIT";

@@ -1,7 +1,7 @@
-//! Claude Warden: browse, resume, share and back up Claude Code sessions.
+//! Session Warden: browse, resume, share and back up Claude Code sessions.
 //!
 //! Two binaries share this library:
-//!   claude-warden  tray icon and popup (a windowed app: no console on Windows)
+//!   session-warden  tray icon and popup (a windowed app: no console on Windows)
 //!   warden         command line and terminal UI
 
 mod about;
@@ -11,6 +11,7 @@ pub mod cli;
 mod config;
 mod icon;
 mod mcp;
+mod migrate;
 #[cfg(test)]
 mod testing;
 mod os_share;

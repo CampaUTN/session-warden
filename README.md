@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/warden-256.png" width="128" alt=""></p>
 
-# Claude Warden
+# Session Warden
 
 Keeps an eye on your Claude Code sessions, wherever you started them: the desktop app,
 VS Code or the terminal. Windows, macOS and Linux.
@@ -21,23 +21,23 @@ the popup is a separate process that only exists while it's open.
 
 ## Install
 
-Download the archive for your system from [Releases](https://github.com/CampaUTN/claude-warden/releases),
-unpack it and run `claude-warden`. To have it start with your session, right-click the icon →
+Download the archive for your system from [Releases](https://github.com/CampaUTN/session-warden/releases),
+unpack it and run `session-warden`. To have it start with your session, right-click the icon →
 **Start at login**.
 
 | System | Archive |
 |--------|---------|
-| Windows (Intel/AMD) | `claude-warden-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
-| Windows (ARM) | `claude-warden-vX.Y.Z-aarch64-pc-windows-msvc.zip` |
-| macOS (Apple Silicon) | `claude-warden-vX.Y.Z-aarch64-apple-darwin.tar.gz` |
-| macOS (Intel) | `claude-warden-vX.Y.Z-x86_64-apple-darwin.tar.gz` |
-| Linux (x86_64) | `claude-warden-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
+| Windows (Intel/AMD) | `session-warden-vX.Y.Z-x86_64-pc-windows-msvc.zip` |
+| Windows (ARM) | `session-warden-vX.Y.Z-aarch64-pc-windows-msvc.zip` |
+| macOS (Apple Silicon) | `session-warden-vX.Y.Z-aarch64-apple-darwin.tar.gz` |
+| macOS (Intel) | `session-warden-vX.Y.Z-x86_64-apple-darwin.tar.gz` |
+| Linux (x86_64) | `session-warden-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
 
-Each one has `claude-warden` (tray and popup) and `warden` (command line), plus `SHA256SUMS.txt`
+Each one has `session-warden` (tray and popup) and `warden` (command line), plus `SHA256SUMS.txt`
 in the release to check the download: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
 
 - **macOS:** the binary isn't signed. The first time, right-click → Open, or run
-  `xattr -d com.apple.quarantine claude-warden-*`.
+  `xattr -d com.apple.quarantine session-warden-*`.
 - **Linux:** needs `libayatana-appindicator3` and `libxdo` (most desktops already have them).
   On GNOME, install the *AppIndicator and KStatusNotifierItem Support* extension to see the icon.
 
@@ -45,7 +45,7 @@ Or build it: `cargo build --release` (Linux also needs `libgtk-3-dev libxdo-dev 
 
 ## Command line
 
-Two binaries come in each release: `claude-warden` (tray and popup) and `warden` (command line
+Two binaries come in each release: `session-warden` (tray and popup) and `warden` (command line
 and terminal UI). Put `warden` on your PATH.
 
 ```
@@ -89,7 +89,7 @@ in the config to use another one.
 **Platform differences**
 
 - **Linux:** the tray can't receive left clicks there (AppIndicator), so open it from the icon's
-  menu or with the shortcut. On Wayland, global shortcuts aren't allowed: bind `claude-warden open`
+  menu or with the shortcut. On Wayland, global shortcuts aren't allowed: bind `session-warden open`
   to a key in your desktop settings.
 - **macOS:** the icon lives in the menu bar and the popup opens below it.
 
@@ -136,8 +136,8 @@ picks the folder to continue in (Warden suggests their copy of the same project)
 its paths are pointed at the new folder.
 
 A `.warden` file is a zip with the transcript, its subagents and a `README.txt` explaining how to
-open it without Warden. From the command line: `claude-warden send <id> [file]` and
-`claude-warden import <file>`.
+open it without Warden. From the command line: `session-warden send <id> [file]` and
+`session-warden import <file>`.
 
 Double-click works on Windows and Linux (registered for your user when the tray starts). On macOS,
 drop the file on the popup or use **Import…**.
@@ -177,7 +177,7 @@ updating it; what was already saved stays.
 **Several computers:** each one writes under its own **device** name (the computer's name by
 default), so they can share one backup without colliding. Renaming the device starts a new copy.
 
-Without the tray (servers, cron): `claude-warden backup run`, `claude-warden backup restore <dir>`.
+Without the tray (servers, cron): `session-warden backup run`, `session-warden backup restore <dir>`.
 
 **Read before you turn it on:**
 
@@ -189,7 +189,7 @@ Without the tray (servers, cron): `claude-warden backup run`, `claude-warden bac
 
 ## Config
 
-`claude-warden paths` shows where everything lives. The config:
+`session-warden paths` shows where everything lives. The config:
 
 ```json
 {
@@ -199,8 +199,8 @@ Without the tray (servers, cron): `claude-warden backup run`, `claude-warden bac
     "enabled": false,
     "mode": "encrypted",
     "destination": "git",
-    "target": "~/claude-warden-vault",
-    "keyFile": "~/.claude-warden.key",
+    "target": "~/session-warden-vault",
+    "keyFile": "~/.session-warden.key",
     "ghUser": "",
     "intervalMinutes": 60,
     "device": null,
@@ -233,7 +233,7 @@ The suite never touches your real sessions, config or backup. Every location War
 Code's folder, the config, the data folder, Downloads, `~`, the `claude` binary) can be moved with
 an environment variable (see `src/paths.rs`), and the tests move them all into a temporary folder
 with fake sessions; a test fails first if any path escapes it. In *dry-OS* mode
-(`CLAUDE_WARDEN_DRY_OS`), opening a terminal, a folder, a URL, the share sheet or the clipboard is
+(`SESSION_WARDEN_DRY_OS`), opening a terminal, a folder, a URL, the share sheet or the clipboard is
 recorded instead of done, and the tests check what was asked for.
 
 - `src/*` unit tests, including the popup driven without a window (egui_kittest: buttons clicked by

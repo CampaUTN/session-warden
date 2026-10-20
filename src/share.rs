@@ -2,7 +2,7 @@
 //!
 //! A `.warden` file is a zip:
 //!   manifest.json             what it is, who sent it, where it came from
-//!   README.txt                how to open it, with or without Claude Warden
+//!   README.txt                how to open it, with or without Session Warden
 //!   session/<id>.jsonl        the transcript
 //!   session/<id>/...          its subagents and tool results, when there are any
 
@@ -20,7 +20,9 @@ use crate::paths;
 use crate::sessions::Session;
 
 pub const EXTENSION: &str = "warden";
-const FORMAT: &str = "claude-warden-session";
+const FORMAT: &str = "warden-session";
+/// Files shared before the rename to Session Warden.
+const LEGACY_FORMATS: &[&str] = &["claude-warden-session"];
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -220,12 +222,12 @@ fn who() -> String {
 
 fn readme(m: &Manifest) -> String {
     format!(
-        "A Claude Code session shared with Claude Warden.\n\n\
+        "A Claude Code session shared with Session Warden.\n\n\
          \"{title}\"\n\
          Sent by {by} on {at}.\n\n\
-         To open it: double-click this file with Claude Warden installed, pick the folder to\n\
+         To open it: double-click this file with Session Warden installed, pick the folder to\n\
          continue in, and choose \"Import and resume\".\n\n\
-         Without Claude Warden: unzip it, copy session/{id}.jsonl (and the session/{id} folder,\n\
+         Without Session Warden: unzip it, copy session/{id}.jsonl (and the session/{id} folder,\n\
          if there is one) into ~/.claude/projects/<folder>/, where <folder> is the path of\n\
          your project with every character that isn't a letter or digit replaced by \"-\".\n\
          Then, in that project: claude --resume {id}\n",
@@ -262,7 +264,7 @@ pub fn read(path: &Path) -> Result<Bundle, String> {
         }
     }
     let manifest = manifest.ok_or("Not a .warden file (no manifest.json)")?;
-    if manifest.format != FORMAT {
+    if manifest.format != FORMAT && !LEGACY_FORMATS.contains(&manifest.format.as_str()) {
         return Err("Not a .warden session file".into());
     }
     if !is_session_id(&manifest.id) {
@@ -466,6 +468,22 @@ mod tests {
     }
 
     #[test]
+    fn opens_files_shared_before_the_rename() {
+        let base = std::env::temp_dir().join(format!("cw-legacy-{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let file = base.join("old.warden");
+        let id = "66666666-6666-4666-8666-666666666666";
+        let mut zip = zip::ZipWriter::new(File::create(&file).unwrap());
+        let opts = SimpleFileOptions::default();
+        zip.start_file("manifest.json", opts).unwrap();
+        zip.write_all(format!(r#"{{"format":"claude-warden-session","version":1,"id":"{}","title":"old","cwd":null,"origin":"CLI","exportedAt":"","exportedBy":"","redacted":0,"messages":1}}"#, id).as_bytes()).unwrap();
+        zip.start_file(format!("session/{}.jsonl", id), opts).unwrap();
+        zip.write_all(b"{}\n").unwrap();
+        zip.finish().unwrap();
+        assert_eq!(read(&file).unwrap().manifest.title, "old");
+    }
+
+    #[test]
     fn rejects_paths_that_escape() {
         let base = std::env::temp_dir().join(format!("cw-evil-{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
@@ -473,7 +491,7 @@ mod tests {
         let mut zip = zip::ZipWriter::new(File::create(&file).unwrap());
         let opts = SimpleFileOptions::default();
         zip.start_file("manifest.json", opts).unwrap();
-        zip.write_all(br#"{"format":"claude-warden-session","version":1,"id":"abc","title":"t","cwd":null,"origin":"CLI","exportedAt":"","exportedBy":"","redacted":0,"messages":0}"#).unwrap();
+        zip.write_all(br#"{"format":"warden-session","version":1,"id":"abc","title":"t","cwd":null,"origin":"CLI","exportedAt":"","exportedBy":"","redacted":0,"messages":0}"#).unwrap();
         zip.start_file("session/../../evil.jsonl", opts).unwrap();
         zip.write_all(b"x").unwrap();
         zip.finish().unwrap();

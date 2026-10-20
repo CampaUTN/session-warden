@@ -54,8 +54,8 @@ pub fn handle(msg: &Value) -> Option<Value> {
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "claude-warden", "version": env!("CARGO_PKG_VERSION") },
-                    "instructions": "Claude Warden knows every Claude Code session on this computer. Use search_sessions and read_session to recall what was done or decided in other sessions. Tools that take an `id` default to the current session."
+                    "serverInfo": { "name": "session-warden", "version": env!("CARGO_PKG_VERSION") },
+                    "instructions": "Session Warden knows every Claude Code session on this computer. Use search_sessions and read_session to recall what was done or decided in other sessions. Tools that take an `id` default to the current session."
                 }),
             )
         }
@@ -116,7 +116,7 @@ fn tools() -> Value {
         },
         {
             "name": "share_session",
-            "description": "Export a session as a .warden file someone else can open with Claude Warden. Secrets (API keys, tokens, passwords, private keys) are redacted unless redact is false. Returns the file path, e.g. to upload it to a chat.",
+            "description": "Export a session as a .warden file someone else can open with Session Warden. Secrets (API keys, tokens, passwords, private keys) are redacted unless redact is false. Returns the file path, e.g. to upload it to a chat.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -218,7 +218,7 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
             let m = share::export(&target, &dest, redact)?;
             let size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
             Ok(format!(
-                "Shared \"{}\".\nfile: {}\nsize: {:.1} MB, {} messages, {} secrets redacted\nThe recipient opens it with Claude Warden (double-click, or `warden import <file>`).",
+                "Shared \"{}\".\nfile: {}\nsize: {:.1} MB, {} messages, {} secrets redacted\nThe recipient opens it with Session Warden (double-click, or `warden import <file>`).",
                 target.title,
                 dest.display(),
                 size as f64 / 1024.0 / 1024.0,
@@ -238,7 +238,7 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
         "backup_now" => {
             let cfg = Config::load()?.backup;
             if !cfg.enabled {
-                return Err("The backup is off. Turn it on in Claude Warden's Backup tab.".into());
+                return Err("The backup is off. Turn it on in Session Warden's Backup tab.".into());
             }
             let line = backup::run(&cfg)?;
             backup::log(&line);
@@ -291,7 +291,7 @@ fn call(name: &str, args: &Value) -> Result<String, String> {
                 folder.display(),
                 imported.id,
                 // Claude Code can't switch sessions from inside one; say how.
-                "\n(Run it in a terminal in that folder, or open it from Claude Warden.)"
+                "\n(Run it in a terminal in that folder, or open it from Session Warden.)"
             ))
         }
         _ => Err(format!("unknown tool: {}", name)),
