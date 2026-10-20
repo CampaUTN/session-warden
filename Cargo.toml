@@ -1,6 +1,6 @@
 [package]
 name = "session-warden"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "Tray app to browse and resume your Claude Code sessions, plus incremental encrypted backup to a git repo you own."
