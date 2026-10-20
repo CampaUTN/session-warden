@@ -1,12 +1,48 @@
-//! The app icon, embedded from `assets/` (the source is `assets/warden.svg`).
+//! The app icons, embedded from `assets/`.
+//!   tray-*.png   a bolder cut of the logo for the tray, one per size (scripts/tray-icons.py)
+//!   warden-*.png the logo itself (source: warden.svg / warden-1024.png)
 
-const TRAY_32: &[u8] = include_bytes!("../assets/warden-32.png");
-const TRAY_64: &[u8] = include_bytes!("../assets/warden-64.png");
+const TRAY: &[(u32, &[u8])] = &[
+    (16, include_bytes!("../assets/tray-16.png")),
+    (20, include_bytes!("../assets/tray-20.png")),
+    (24, include_bytes!("../assets/tray-24.png")),
+    (32, include_bytes!("../assets/tray-32.png")),
+    (40, include_bytes!("../assets/tray-40.png")),
+    (48, include_bytes!("../assets/tray-48.png")),
+    (64, include_bytes!("../assets/tray-64.png")),
+];
 const WINDOW_256: &[u8] = include_bytes!("../assets/warden-256.png");
 
-/// The macOS menu bar is retina, so it gets the 64 px version; Windows and Linux trays use 32 px.
+/// The tray icon at the size the system draws it, so it's never blurred by resampling.
 pub fn tray() -> (Vec<u8>, u32, u32) {
-    decode(if cfg!(target_os = "macos") { TRAY_64 } else { TRAY_32 })
+    let want = tray_size();
+    let (_, bytes) = TRAY.iter().find(|(s, _)| *s >= want).unwrap_or(TRAY.last().expect("tray icons"));
+    decode(bytes)
+}
+
+/// Windows: the small-icon size for the current scaling (16 at 100%, 24 at 150%, 32 at 200%…).
+#[cfg(windows)]
+fn tray_size() -> u32 {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_CXSMICON: i32 = 49;
+    match unsafe { GetSystemMetrics(SM_CXSMICON) } {
+        n if n > 0 => n as u32,
+        _ => 16,
+    }
+}
+
+/// The macOS menu bar is 22 pt, retina: 44 px, served from the 64 px cut.
+#[cfg(target_os = "macos")]
+fn tray_size() -> u32 {
+    64
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn tray_size() -> u32 {
+    32
 }
 
 pub fn window() -> (Vec<u8>, u32, u32) {
@@ -25,9 +61,15 @@ fn decode(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn icons_are_rgba() {
-        for (rgba, w, h) in [super::tray(), super::window()] {
+    fn icons_are_rgba_and_tray_sizes_match_their_names() {
+        for (size, bytes) in super::TRAY {
+            let (rgba, w, h) = super::decode(bytes);
+            assert_eq!((w, h), (*size, *size));
             assert_eq!(rgba.len(), (w * h * 4) as usize);
         }
+        let (rgba, w, h) = super::window();
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let (_, w, _) = super::tray();
+        assert!(w >= 16);
     }
 }
