@@ -1,6 +1,6 @@
 //! The app icons, embedded from `assets/`.
-//!   tray-*.png   a bolder cut of the logo for the tray, one per size (scripts/tray-icons.py)
-//!   warden-*.png the logo itself (source: warden.svg / warden-1024.png)
+//!   tray-*.png   the logo cropped to fill the tray square, one per size
+//!   warden-*.png the logo (all drawn by scripts/logo.py)
 
 const TRAY: &[(u32, &[u8])] = &[
     (16, include_bytes!("../assets/tray-16.png")),
