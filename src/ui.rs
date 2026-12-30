@@ -15,7 +15,7 @@ use crate::about;
 use crate::backup;
 use crate::os_share;
 use crate::share::{self, Bundle};
-use crate::config::{BackupConfig, Config, SyncList};
+use crate::config::{BackupConfig, Config, Favorites, SyncList};
 use crate::sessions::{self, Session};
 use crate::terminal;
 
@@ -80,6 +80,7 @@ enum Action {
     OpenFolder,
     Reveal,
     SetSync(bool),
+    SetFavorite(bool),
     Send,
 }
 
@@ -120,6 +121,9 @@ struct Job {
 struct Popup {
     config: Config,
     sync: SyncList,
+    favorites: Favorites,
+    /// The row under the pointer, which shows the outline star to add it to favorites.
+    hovered: Option<usize>,
     tab: Tab,
     all: Vec<Session>,
     lower: Vec<String>,
@@ -168,6 +172,8 @@ impl Popup {
         let draft = config.backup.clone();
         let mut p = Popup {
             sync: SyncList::load(),
+            favorites: Favorites::load(),
+            hovered: None,
             tab: Tab::Sessions,
             all: vec![],
             lower: vec![],
@@ -467,6 +473,10 @@ impl Popup {
             .filter(|&i| origin.map_or(true, |o| self.all[i].origin == o))
             .filter(|&i| terms.iter().all(|t| self.lower[i].contains(t.as_str())))
             .collect();
+        // Favorites first; the sort is stable, so both groups stay newest first.
+        let favorites = &self.favorites;
+        let all = &self.all;
+        self.shown.sort_by_key(|&i| !favorites.contains(&all[i].id));
         self.selected = keep
             .and_then(|id| self.shown.iter().position(|&i| self.all[i].id == id))
             .unwrap_or(0);
@@ -506,6 +516,16 @@ impl Popup {
             Action::Send => {
                 self.open_send(s);
                 Ok(())
+            }
+            Action::SetFavorite(on) => {
+                self.favorites.set(&s.id, on);
+                // Moves it to (or out of) the top, keeping it selected.
+                self.refilter(Some(s.id.clone()));
+                match self.favorites.save() {
+                    Ok(()) if on => Err("Added to favorites".into()),
+                    Ok(()) => Err("Removed from favorites".into()),
+                    Err(e) => Err(e),
+                }
             }
             Action::SetSync(on) => {
                 self.sync.set(&s.id, on, self.config.backup.default_sync);
@@ -566,11 +586,13 @@ impl Popup {
             ui.add_space(6.0);
         });
 
+        let mut hover_now = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             let mut table = TableBuilder::new(ui)
                 .striped(true)
                 .sense(Sense::click())
                 .cell_layout(Layout::left_to_right(Align::Center))
+                .column(Column::exact(18.0))
                 .column(Column::remainder().clip(true))
                 .column(Column::exact(150.0).clip(true))
                 .column(Column::exact(58.0))
@@ -582,18 +604,31 @@ impl Popup {
             }
             table
                 .header(20.0, |mut h| {
-                    for title in ["Session", "Project", "Origin", "When", "Sync"] {
+                    for title in ["", "Session", "Project", "Origin", "When", "Sync"] {
                         h.col(|ui| {
                             ui.strong(title);
                         });
                     }
                 })
                 .body(|body| {
+                    let hovered = self.hovered;
                     body.rows(22.0, self.shown.len(), |mut row| {
                         let i = row.index();
                         let s = &self.all[self.shown[i]];
                         let synced = self.is_synced(s);
+                        let favorite = self.favorites.contains(&s.id);
                         row.set_selected(i == self.selected);
+                        row.col(|ui| {
+                            if favorite {
+                                if star(ui, true, "Remove from favorites").clicked() {
+                                    action = Some((Action::SetFavorite(false), i));
+                                }
+                            } else if hovered == Some(i) {
+                                if star(ui, false, "Add to favorites").clicked() {
+                                    action = Some((Action::SetFavorite(true), i));
+                                }
+                            }
+                        });
                         row.col(|ui| {
                             ui.add(Label::new(s.title.as_str()).truncate());
                         });
@@ -613,6 +648,10 @@ impl Popup {
                             }
                         });
                         let resp = row.response();
+                        // contains_pointer, not hovered: the star button on top would steal the hover.
+                        if resp.contains_pointer() {
+                            hover_now = Some(i);
+                        }
                         if resp.clicked() || resp.secondary_clicked() {
                             action = Some((Action::Select, i));
                         }
@@ -621,8 +660,10 @@ impl Popup {
                         }
                         resp.context_menu(|ui| {
                             let toggle = if synced { "Exclude from backup" } else { "Include in backup" };
+                            let star = if favorite { "Remove from favorites" } else { "Add to favorites" };
                             for (label, a) in [
                                 ("Resume in terminal", Action::Resume),
+                                (star, Action::SetFavorite(!favorite)),
                                 ("Send to…", Action::Send),
                                 ("Copy resume command", Action::CopyResume),
                                 ("Copy session ID", Action::CopyId),
@@ -639,6 +680,7 @@ impl Popup {
                     });
                 });
         });
+        self.hovered = hover_now;
 
         if let Some((a, row)) = action {
             self.apply(ctx, a, row);
@@ -1020,6 +1062,44 @@ impl eframe::App for Popup {
 }
 
 /// `name.warden`, or `name-2.warden`, … if it already exists.
+const STAR_GOLD: egui::Color32 = egui::Color32::from_rgb(245, 185, 30);
+
+/// A five-pointed star button: filled for favorites, an outline to add one.
+/// Painted rather than typed, so it doesn't depend on the font having the glyph.
+fn star(ui: &mut egui::Ui, filled: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let resp = resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let c = rect.center();
+    let points: Vec<egui::Pos2> = (0..10)
+        .map(|k| {
+            let r = if k % 2 == 0 { 7.0 } else { 2.9 };
+            let a = -std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::PI / 5.0;
+            c + r * egui::vec2(a.cos(), a.sin())
+        })
+        .collect();
+    let painter = ui.painter();
+    if filled {
+        let color = if resp.hovered() { STAR_GOLD.gamma_multiply(0.75) } else { STAR_GOLD };
+        // A star isn't convex: fill it as a fan of triangles from the center, then stroke the
+        // edge for antialiasing.
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(c, color);
+        for p in &points {
+            mesh.colored_vertex(*p, color);
+        }
+        for k in 0..10u32 {
+            mesh.add_triangle(0, 1 + k, 1 + (k + 1) % 10);
+        }
+        painter.add(mesh);
+        painter.add(egui::Shape::closed_line(points, egui::Stroke::new(1.0_f32, color)));
+    } else {
+        let color = if resp.hovered() { STAR_GOLD } else { ui.visuals().weak_text_color() };
+        painter.add(egui::Shape::closed_line(points, egui::Stroke::new(1.2_f32, color)));
+    }
+    resp
+}
+
 fn unique(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
@@ -1194,6 +1274,41 @@ mod tests {
         assert!(h.state().status.as_deref().unwrap_or("").contains("no longer exists"));
         h.state_mut().apply(&ctx, Action::OpenFolder, gone);
         assert!(h.state().status.as_deref().unwrap_or("").contains("no longer exists"));
+    }
+
+    #[test]
+    fn favorites_go_first_with_a_star_that_removes_them() {
+        let _g = testing::lock();
+        let mut h = open(None, false);
+        let first = |p: &Popup| p.all[p.shown[0]].id.clone();
+        assert_eq!(first(h.state()), fixtures::DEPLOY);
+        assert!(h.query_by_label("Remove from favorites").is_none(), "no favorites yet");
+
+        // Right-click menu: it moves to the top and stays selected.
+        let ctx = h.ctx.clone();
+        let grafana = row_of(h.state(), fixtures::GRAFANA);
+        h.state_mut().apply(&ctx, Action::SetFavorite(true), grafana);
+        assert_eq!(first(h.state()), fixtures::GRAFANA);
+        assert_eq!(h.state().current().unwrap().id, fixtures::GRAFANA);
+        assert!(Favorites::load().contains(fixtures::GRAFANA), "saved, so the backup picks it up");
+
+        // Hovering a row that isn't a favorite shows the outline star, which adds it.
+        h.run_steps(2);
+        let deploy_title = h.state().all[h.state().shown[row_of(h.state(), fixtures::DEPLOY)]].title.clone();
+        h.get_by_label(&deploy_title).hover();
+        h.run_steps(3);
+        h.get_by_label("Add to favorites").click();
+        h.run_steps(3);
+        assert!(Favorites::load().contains(fixtures::DEPLOY));
+
+        // The filled stars take them out again, back to newest first.
+        assert_eq!(h.get_all_by_label("Remove from favorites").count(), 2);
+        for _ in 0..2 {
+            h.get_all_by_label("Remove from favorites").next().unwrap().click();
+            h.run_steps(3);
+        }
+        assert!(Favorites::load().ids.is_empty());
+        assert_eq!(first(h.state()), fixtures::DEPLOY);
     }
 
     #[test]

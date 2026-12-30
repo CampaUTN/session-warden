@@ -26,7 +26,7 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::config::{BackupConfig, SyncList};
+use crate::config::{BackupConfig, Favorites, SyncList};
 use crate::paths::{self, expand, quiet};
 
 const CHUNK: usize = 256 * 1024;
@@ -65,13 +65,22 @@ struct FileRef {
     mtime_ms: f64,
 }
 
+/// Warden's own settings that travel with the sessions, stored as `[<device>/]warden/<file>`.
+/// Only these names are ever written back into the config folder.
+const SETTINGS: &str = "warden";
+const SETTINGS_FILES: [&str; 1] = [Favorites::FILE_NAME];
+
 pub fn run(cfg: &BackupConfig) -> Result<String, String> {
-    run_with(cfg, &SyncList::load())
+    run_with(cfg, &SyncList::load(), &settings_dir())
 }
 
-/// Copies what's new (skipping sessions excluded from sync), then commits and pushes for git.
-/// Returns a one-line summary.
-pub fn run_with(cfg: &BackupConfig, sync: &SyncList) -> Result<String, String> {
+fn settings_dir() -> PathBuf {
+    paths::config_file().parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+/// Copies what's new (skipping sessions excluded from sync) plus Warden's settings from
+/// `settings`, then commits and pushes for git. Returns a one-line summary.
+pub fn run_with(cfg: &BackupConfig, sync: &SyncList, settings: &Path) -> Result<String, String> {
     let encrypted = match cfg.mode.as_str() {
         "plain" => false,
         "encrypted" => true,
@@ -103,7 +112,7 @@ pub fn run_with(cfg: &BackupConfig, sync: &SyncList) -> Result<String, String> {
     // The index is re-sealed (with a fresh nonce) only when an entry really changed; otherwise a
     // touched-but-identical file would produce a commit every run.
     let mut index_dirty = false;
-    for f in walk(cfg, sync) {
+    for f in walk(cfg, sync, settings) {
         let prev = state.files.get(&f.rel).cloned();
         if let Some(p) = &prev {
             if p.mode == cfg.mode && p.size == f.size && p.mtime_ms == f.mtime_ms {
@@ -300,6 +309,10 @@ pub fn restore(cfg: &BackupConfig, dest: &Path) -> Result<usize, String> {
 /// Puts back this device's files that no longer exist locally (e.g. sessions Claude Code
 /// cleaned up), so `claude --resume` finds them again. Never overwrites anything.
 pub fn restore_missing(cfg: &BackupConfig) -> Result<usize, String> {
+    restore_missing_with(cfg, &settings_dir())
+}
+
+fn restore_missing_with(cfg: &BackupConfig, settings: &Path) -> Result<usize, String> {
     let target = expand(&cfg.target);
     let key = key_if_needed(cfg)?;
     let prefix = device_prefix(cfg);
@@ -307,9 +320,16 @@ pub fn restore_missing(cfg: &BackupConfig) -> Result<usize, String> {
     for s in stored_files(cfg, key.as_ref())? {
         let Some(rest) = s.rel().strip_prefix(&prefix) else { continue };
         let (source, path) = rest.split_once('/').unwrap_or((rest, ""));
-        // With an empty prefix, entries of other devices start with their name, not a source: skipped here.
-        let Some(src) = cfg.sources.iter().find(|x| x.name == source) else { continue };
-        let local = if path.is_empty() { expand(&src.path) } else { join_rel(&expand(&src.path), path) };
+        let local = if source == SETTINGS {
+            if !SETTINGS_FILES.contains(&path) {
+                continue;
+            }
+            settings.join(path)
+        } else {
+            // With an empty prefix, entries of other devices start with their name, not a source: skipped here.
+            let Some(src) = cfg.sources.iter().find(|x| x.name == source) else { continue };
+            if path.is_empty() { expand(&src.path) } else { join_rel(&expand(&src.path), path) }
+        };
         if local.exists() {
             continue;
         }
@@ -390,9 +410,15 @@ fn device_prefix(cfg: &BackupConfig) -> String {
     if d.is_empty() { String::new() } else { format!("{}/", d) }
 }
 
-fn walk(cfg: &BackupConfig, sync: &SyncList) -> Vec<FileRef> {
+fn walk(cfg: &BackupConfig, sync: &SyncList, settings: &Path) -> Vec<FileRef> {
     let prefix = device_prefix(cfg);
     let mut out = Vec::new();
+    for name in SETTINGS_FILES {
+        let abs = settings.join(name);
+        if let Ok(meta) = fs::metadata(&abs) {
+            out.push(FileRef { rel: format!("{}{}/{}", prefix, SETTINGS, name), abs, size: meta.len(), mtime_ms: mtime_ms(&meta) });
+        }
+    }
     for src in &cfg.sources {
         let root = expand(&src.path);
         let Ok(meta) = fs::metadata(&root) else { continue };
@@ -643,16 +669,16 @@ mod tests {
         let none = SyncList::default();
         let repo = expand(&f.cfg.target);
 
-        assert!(run_with(&f.cfg, &none).unwrap().starts_with("2 files"));
-        assert!(run_with(&f.cfg, &none).unwrap().starts_with("no changes"));
+        assert!(run_with(&f.cfg, &none, &f.base).unwrap().starts_with("2 files"));
+        assert!(run_with(&f.cfg, &none, &f.base).unwrap().starts_with("no changes"));
         // Same content with a new mtime: no commit either.
         fs::write(&f.session, fs::read(&f.session).unwrap()).unwrap();
-        assert!(run_with(&f.cfg, &none).unwrap().starts_with("no changes"));
+        assert!(run_with(&f.cfg, &none, &f.base).unwrap().starts_with("no changes"));
 
         let mut more = fs::read(&f.session).unwrap();
         more.extend(b"x\n");
         fs::write(&f.session, &more).unwrap();
-        run_with(&f.cfg, &none).unwrap();
+        run_with(&f.cfg, &none, &f.base).unwrap();
         // Only the last 256 KB chunk changed.
         let touched = git(&repo, &["show", "--name-only", "--format=", "HEAD"]).unwrap();
         let chunks: Vec<_> = touched.lines().filter(|l| !l.ends_with("index")).collect();
@@ -662,7 +688,7 @@ mod tests {
 
         // Losing the local state (reinstall, new computer) must not re-upload everything.
         let _ = fs::remove_file(state_base(&repo).with_extension("json"));
-        assert!(run_with(&f.cfg, &none).unwrap().starts_with("no changes"), "the vault itself is the reference");
+        assert!(run_with(&f.cfg, &none, &f.base).unwrap().starts_with("no changes"), "the vault itself is the reference");
 
         let out = f.base.join("out");
         assert_eq!(restore(&f.cfg, &out).unwrap(), 2);
@@ -674,24 +700,24 @@ mod tests {
         let f = fixture("exclude", "folder", "");
         let mut sync = SyncList::default();
         sync.set(ID, false, true);
-        assert!(run_with(&f.cfg, &sync).unwrap().starts_with("1 files"), "only other.txt");
+        assert!(run_with(&f.cfg, &sync, &f.base).unwrap().starts_with("1 files"), "only other.txt");
 
         // defaultSync off: nothing but explicitly included sessions.
         let f = fixture("optin", "folder", "");
         let cfg = BackupConfig { default_sync: false, ..f.cfg.clone() };
-        assert!(run_with(&cfg, &SyncList::default()).unwrap().starts_with("1 files"));
+        assert!(run_with(&cfg, &SyncList::default(), &f.base).unwrap().starts_with("1 files"));
         let mut sync = SyncList::default();
         sync.set(ID, true, false);
-        assert!(run_with(&cfg, &sync).unwrap().starts_with("1 files"), "now the session too");
+        assert!(run_with(&cfg, &sync, &f.base).unwrap().starts_with("1 files"), "now the session too");
     }
 
     #[test]
     fn devices_keep_separate_copies_and_restore_missing_puts_back_only_theirs() {
         let f = fixture("devices", "folder", "laptop");
         let none = SyncList::default();
-        run_with(&f.cfg, &none).unwrap();
+        run_with(&f.cfg, &none, &f.base).unwrap();
         let other = BackupConfig { device: Some("desktop".into()), ..f.cfg.clone() };
-        run_with(&other, &none).unwrap();
+        run_with(&other, &none, &f.base).unwrap();
         assert_eq!(restore(&f.cfg, &f.base.join("all")).unwrap(), 4);
         assert!(f.base.join("all").join("laptop").join("projects").exists());
         assert!(f.base.join("all").join("desktop").join("projects").exists());
@@ -699,8 +725,25 @@ mod tests {
         // Claude Code cleaned up the session: restore_missing brings it back, touching nothing else.
         let original = fs::read(&f.session).unwrap();
         fs::remove_file(&f.session).unwrap();
-        assert_eq!(restore_missing(&f.cfg).unwrap(), 1);
+        assert_eq!(restore_missing_with(&f.cfg, &f.base).unwrap(), 1);
         assert_eq!(fs::read(&f.session).unwrap(), original);
-        assert_eq!(restore_missing(&f.cfg).unwrap(), 0);
+        assert_eq!(restore_missing_with(&f.cfg, &f.base).unwrap(), 0);
+    }
+
+    #[test]
+    fn favorites_are_backed_up_and_come_back_on_a_new_computer() {
+        let f = fixture("favorites", "git", "laptop");
+        let settings = f.base.join("settings");
+        fs::create_dir_all(&settings).unwrap();
+        let favs = format!("{{\"ids\": [\"{}\"]}}", ID);
+        fs::write(settings.join(Favorites::FILE_NAME), &favs).unwrap();
+        // Anything else in the config folder stays out.
+        fs::write(settings.join("config.json"), "{}").unwrap();
+        assert!(run_with(&f.cfg, &SyncList::default(), &settings).unwrap().starts_with("3 files"), "session, other.txt, favorites");
+
+        let fresh = f.base.join("fresh");
+        assert_eq!(restore_missing_with(&f.cfg, &fresh).unwrap(), 1, "the session is still here; only favorites are missing");
+        assert_eq!(fs::read_to_string(fresh.join(Favorites::FILE_NAME)).unwrap(), favs);
+        assert!(!fresh.join("config.json").exists());
     }
 }

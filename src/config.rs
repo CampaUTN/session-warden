@@ -124,6 +124,46 @@ impl Config {
     }
 }
 
+/// Sessions starred in the list; they're shown first. Backed up with the sessions.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Favorites {
+    pub ids: BTreeSet<String>,
+}
+
+impl Favorites {
+    pub const FILE_NAME: &'static str = "favorites.json";
+
+    pub fn file() -> PathBuf {
+        paths::config_file().with_file_name(Self::FILE_NAME)
+    }
+
+    pub fn load() -> Favorites {
+        std::fs::read_to_string(Self::file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::file();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&path, json).map_err(|e| format!("{}: {}", path.display(), e))
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+
+    pub fn set(&mut self, id: &str, on: bool) {
+        if on {
+            self.ids.insert(id.to_string());
+        } else {
+            self.ids.remove(id);
+        }
+    }
+}
+
 /// Per-session exceptions to `defaultSync`, kept apart from the config because the popup edits it.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]

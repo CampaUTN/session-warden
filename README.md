@@ -78,7 +78,8 @@ session's title, project, origin (App, VS Code, CLI) and last activity.
 |--------------|------|
 | Type | filters by title, prompts, folder or ID |
 | ↑ ↓, Enter, double-click | resume: opens a terminal in the session's folder running `claude --resume <id>` |
-| Right-click a session | copy the resume command or ID, open the folder, show the transcript, include/exclude from backup |
+| Right-click a session | add to/remove from favorites, copy the resume command or ID, open the folder, show the transcript, include/exclude from backup |
+| ★ | favorites are listed first; click the star to remove one, or the outline that shows on hover to add one |
 | **Sync** column | whether the session is backed up |
 | Esc or click elsewhere | close |
 
@@ -221,7 +222,8 @@ Without the tray (servers, cron): `session-warden backup run`, `session-warden b
 - `terminal`: a command with `{cwd}` and `{cmd}`, e.g. `"wezterm start --cwd {cwd} -- {cmd}"`.
 - `ghUser`: push with that [gh](https://cli.github.com) account's token, for when you have several.
 - `device`: `null` = the computer's name; `""` = the root (backups made before devices existed).
-- Per-session choices live next to the config, in `sync.json`.
+- Per-session choices live next to the config, in `sync.json`. Favorites live in `favorites.json`,
+  which is backed up (as `<device>/warden/favorites.json`) and brought back by `restore-missing`.
 
 ## Development
 
