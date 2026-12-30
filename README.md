@@ -14,6 +14,8 @@ VS Code or the terminal. Windows, macOS and Linux.
   repo or a synced folder you own, so they're never lost. Claude Code deletes sessions after
   30 days of inactivity by default.
 
+<p align="center"><img src="docs/screenshots/sessions.png" width="640" alt="The session list: favorites starred at the top, then every session newest first, with its project, origin, date and backup checkbox"></p>
+
 A single binary with no runtime dependencies. The tray process stays at a few MB of RAM:
 the popup is a separate process that only exists while it's open.
 
@@ -149,6 +151,8 @@ share it only with people who could see that.
 ## Backup
 
 Off by default. Open the popup → **Backup** tab:
+
+<p align="center"><img src="docs/screenshots/backup.png" width="640" alt="The Backup tab: last backup, Back up now and restore buttons, and the settings"></p>
 
 1. Pick a destination:
    - **Git repo**: a local folder that gets committed and pushed. Create a **private** repo on
